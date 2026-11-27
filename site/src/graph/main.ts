@@ -13,8 +13,8 @@
  * - Wheel zooms by exp(-deltaY · 0.0015) about the cursor; drag pans with a
  *   4 px click threshold; two pointers pinch; `+`/`=` and `-` zoom ×/÷1.25
  *   about the view centre, `0` resets, Escape closes the panel.
- * - `moving` is true while dragging, flying, or within 150 ms of a
- *   wheel/pinch event (the renderer skips glows then).
+ * - Every frame draws the same layers whether or not the camera moves
+ *   (polish G2: no glow pop when a wheel stops).
  * - Hash: replaceState 300 ms after the view settles; click flights
  *   pushState so Back returns to the previous view.
  */
@@ -39,7 +39,6 @@ const FLY_MS = 400;
 const KEY_FLY_MS = 160;
 const KEY_ZOOM = 1.25;
 const CLICK_SLOP = 4;
-const MOVING_TAIL_MS = 150;
 const HASH_DELAY_MS = 300;
 const WHEEL_RATE = 0.0015;
 /** Trackpad pinch arrives as ctrl+wheel with ~10× smaller deltas than a mouse wheel. */
@@ -293,9 +292,6 @@ export async function initGraph(root: HTMLElement): Promise<void> {
   /** Node the view was last centred on (focus, or an f=0 view); names the hash while it stays on screen after the panel closes. */
   let anchor: PageId | undefined;
   let hover: PageId | undefined;
-  let dragging = false;
-  let movingUntil = 0;
-  let wasMoving = false;
   let hashTimer: ReturnType<typeof setTimeout> | undefined;
   let navHash = location.hash;
 
@@ -697,7 +693,6 @@ export async function initGraph(root: HTMLElement): Promise<void> {
   const zoomBy = (at: [number, number], f: number): void => {
     stopFlight();
     cam = zoomAt(cam, at, f);
-    movingUntil = performance.now() + MOVING_TAIL_MS;
     // Mid-drag: rebase the drag on the zoomed camera, or the next move reverts the zoom.
     if (down) {
       const [p] = [...pointers.values()];
@@ -749,7 +744,6 @@ export async function initGraph(root: HTMLElement): Promise<void> {
     } else if (pointers.size === 2) {
       down = null;
       pinch = pinchOf();
-      dragging = false;
     }
   });
   canvas.addEventListener('pointermove', (e) => {
@@ -764,7 +758,6 @@ export async function initGraph(root: HTMLElement): Promise<void> {
       cam = zoomAt(cam, next.mid, next.dist / pinch.dist);
       cam = { ...cam, x: cam.x - (next.mid[0] - pinch.mid[0]) / cam.k, y: cam.y - (next.mid[1] - pinch.mid[1]) / cam.k };
       pinch = next;
-      movingUntil = performance.now() + MOVING_TAIL_MS;
       cameraChanged();
       return;
     }
@@ -774,7 +767,6 @@ export async function initGraph(root: HTMLElement): Promise<void> {
     if (!down.moved && Math.hypot(dx, dy) < CLICK_SLOP) return;
     if (!down.moved) {
       down.moved = true;
-      dragging = true;
       setHover(undefined);
       canvas.classList.add('is-dragging');
     }
@@ -789,14 +781,12 @@ export async function initGraph(root: HTMLElement): Promise<void> {
         // Continue as a drag with the remaining finger, without a click on release.
         const [p] = [...pointers.values()];
         down = { p, cam, moved: true };
-        dragging = true;
         canvas.classList.add('is-dragging');
       }
       return;
     }
     const d = down;
     down = null;
-    dragging = false;
     canvas.classList.remove('is-dragging');
     if (d && !d.moved && !cancelled) onClick(pick(local(e)));
     else dirty = true;
@@ -877,15 +867,12 @@ export async function initGraph(root: HTMLElement): Promise<void> {
       if (t >= 1) flight = null;
       cameraChanged();
     }
-    const moving = dragging || flight !== null || pinch !== null || now < movingUntil;
-    state.moving = moving;
     state.time = now;
-    // Animate continuously unless reduced motion; then redraw only on change.
-    if (!state.reducedMotion || dirty || moving || wasMoving) {
+    // Animate continuously unless reduced motion; then redraw only on change (every camera change, flights included, sets `dirty`).
+    if (!state.reducedMotion || dirty) {
       r.draw(cam, state);
       dirty = false;
     }
-    wasMoving = moving;
   }, document);
   loop.start();
   // Test hook (e2e): screen position of a node and the label boxes drawn last frame.

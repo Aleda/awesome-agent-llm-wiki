@@ -4,7 +4,7 @@
  * Not part of `npm run build`; run by hand:
  *
  *   npm run build                                  # real content
- *   npx tsx scripts/perf-2000.ts write             # overwrite dist/data/graph.json
+ *   npx tsx scripts/perf-2000.ts write             # overwrite dist/data/graph.json ($PERF_OUT_DIR/data/… if set)
  *   ASTRO_PREVIEW_BACKGROUND=1 npx astro preview --port 4321 &
  *   npx tsx scripts/perf-2000.ts measure [out.png] # TTI + frame times, JSON on stdout
  *   npm run build                                  # restore real data
@@ -24,6 +24,8 @@ import { synthIndex } from '../tests/helpers/synth';
 
 /** Override with PERF_ORIGIN to measure a copy served on another port. */
 const ORIGIN = process.env.PERF_ORIGIN ?? 'http://localhost:4321';
+/** Override with PERF_OUT_DIR to `write` into another build output (e.g. one built with `astro build --outDir dist-agent`). */
+const OUT_DIR = process.env.PERF_OUT_DIR ?? 'dist';
 const HOME = `${ORIGIN}/awesome-agent-llm-wiki/`;
 const W = 1440;
 const H = 900;
@@ -33,7 +35,7 @@ const WHEEL_RATE = 0.0015;
 
 async function write(): Promise<void> {
   const json = JSON.stringify(buildGraph(synthIndex(2000), {}));
-  const out = path.resolve('dist/data/graph.json');
+  const out = path.resolve(OUT_DIR, 'data/graph.json');
   await fs.writeFile(out, json, 'utf8');
   const data = JSON.parse(json) as { nodes: unknown[]; edges: unknown[] };
   console.log(

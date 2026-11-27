@@ -13,13 +13,18 @@
  *     is on screen. Source edges fade in with L1; `by` edges only when
  *     `showEntities`. Edges touching the hovered node are drawn on top.
  *  3. Droplets (clear glass, polish G1): a soft contact glow in the type
- *     colour (sprite, skipped while `moving`), a mostly transparent body
- *     (radial gradient, alpha 0.13 centre → 0.5 edge, so edges and the
- *     background show through), a thin bright rim stroke, and one shared
- *     glass sprite with the specular highlights and the bottom caustic.
- *     Every gradient and sprite is built once per theme in `readTheme`
- *     (unit space; each droplet is placed with `setTransform`), so a
- *     frame allocates no droplet gradient and sets no shadowBlur.
+ *     colour (sprite, always on, also while the camera moves: polish G2),
+ *     a mostly transparent body (radial gradient, alpha 0.13 centre → 0.5
+ *     edge, so edges and the background show through), a thin bright rim
+ *     stroke, and one shared glass sprite with the specular highlights and
+ *     the bottom caustic. Every gradient and sprite is built once per theme
+ *     in `readTheme` (unit space; each droplet is placed with
+ *     `setTransform`), so a frame builds no gradient and sets no shadowBlur.
+ *     Droplets under SMALL_R screen px (the 1,700 source beads of a 2,000-
+ *     node graph during the L0↔L1 crossfade) are circles batched into one
+ *     path per (colour, dim) bucket: a frame's canvas op count, which is
+ *     what Chromium pays for on the main thread when it serializes the
+ *     canvas, stays near the number of large droplets (polish G2).
  *  4. Screen-space labels with a halo, L2 source cards, hover relation
  *     labels and the focus ring.
  *
@@ -46,8 +51,6 @@ export interface ViewState {
   rels?: Set<number>;
   /** Neighbours of `hover` (Task 12 `neighbors`); they stay at full opacity while the rest dim to 0.15. */
   neighbors?: Set<PageId>;
-  /** True while the camera is panning/zooming/flying (Task 12): droplet glows are skipped to keep frames cheap. */
-  moving?: boolean;
   /** Animation clock in ms, normally the rAF timestamp; defaults to `performance.now()`. */
   time?: number;
 }
@@ -190,6 +193,8 @@ interface Tone {
   edge: string;
   /** Unit-space clear-glass body gradient, or null without a 2D context. */
   body: CanvasGradient | null;
+  /** Flat body colour for batched small droplets (about the body gradient's mean alpha). */
+  flat: string;
   /** Pre-rendered soft contact glow (see `glowSprite`), or null without a 2D context. */
   halo: CanvasImageSource | null;
 }
@@ -215,6 +220,11 @@ interface Theme {
   cardShadow: string;
   /** Shared white glass highlights (see `glassSprite`), or null without a 2D context. */
   glass: CanvasImageSource | null;
+  /** Specular highlight fill of batched small droplets. */
+  spec: string;
+  /** Unit-space background pool around Agent (alpha 1 → 0; scaled by `poolAlpha` via globalAlpha), or null without a 2D context. */
+  pool: CanvasGradient | null;
+  poolAlpha: number;
   fonts: Fonts;
 }
 
@@ -260,6 +270,12 @@ const EDGE_ALPHA_RIM = 0.9;
 const EDGE_PX = 1.25;
 /** Peak alpha of the contact glow, both themes. */
 const GLOW_ALPHA = 0.4;
+/** Flat body alpha of a batched small droplet: the area-weighted mean of BODY_ALPHA over BODY_STOPS. */
+const FLAT_ALPHA = 0.24;
+/** Primary specular of a batched small droplet (R ≥ GLASS_MIN_R): the glass sprite's main ellipse, in units of R. */
+const SPEC = { x: -0.36, y: -0.44, rx: 0.3, ry: 0.17, rot: -0.65, alpha: 0.75 } as const;
+const SPEC_COS = Math.cos(SPEC.rot);
+const SPEC_SIN = Math.sin(SPEC.rot);
 
 /** Glow sprite size in px and the fraction of its half-width where the droplet rim sits. */
 const GLOW_PX = 128;
@@ -358,6 +374,7 @@ function readTheme(ctx: CanvasRenderingContext2D | null): Theme {
     }
     return {
       rgb,
+      flat: rgba(rgb, FLAT_ALPHA),
       solid: rgba(rgb, 1),
       rim: rgba(rgb, 0.6),
       edge: rgba(mix(rgb, WHITE, dark ? EDGE_LIFT.dark : EDGE_LIFT.light), EDGE_ALPHA_RIM),
@@ -366,6 +383,12 @@ function readTheme(ctx: CanvasRenderingContext2D | null): Theme {
     };
   });
   const cardBg = cssVar('--card-bg') || (dark ? '#1e2230' : '#ffffff');
+  let pool: CanvasGradient | null = null;
+  if (ctx) {
+    pool = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    pool.addColorStop(0, rgba(tones[0].rgb, 1));
+    pool.addColorStop(1, rgba(tones[0].rgb, 0));
+  }
   const ff = cssVar('--sl-font') || FONT_STACK;
   return {
     dark,
@@ -377,6 +400,9 @@ function readTheme(ctx: CanvasRenderingContext2D | null): Theme {
     cardBorder: cssVar('--card-border') || (dark ? 'rgba(226,232,240,0.12)' : 'rgba(15,23,42,0.1)'),
     cardShadow: dark ? 'rgba(0,0,0,0.45)' : 'rgba(15,23,42,0.14)',
     glass: ctx ? glassSprite() : null,
+    spec: `rgba(255,255,255,${SPEC.alpha})`,
+    pool,
+    poolAlpha: dark ? 0.12 : 0.07,
     fonts: {
       root: `600 20px ${ff}`,
       topic: `600 18px ${ff}`,
@@ -460,12 +486,43 @@ function drawGlyph(ctx: CanvasRenderingContext2D, t: PageType, cx: number, cy: n
 }
 
 const EDGE_ALPHA = 0.18;
+/** Droplets are drawn one by one from this screen radius (CSS px) up; smaller ones are circles batched per colour (polish G2). */
+const SMALL_R = 8;
+/** Below this radius a droplet is a solid dot (no rim). */
+const DOT_R = 2.5;
+/** Glass highlights (sprite, or the batched specular) appear from this radius. */
+const GLASS_MIN_R = 6;
+/** Nodes under this screen radius, and their edges, are not drawn at all. */
+const MIN_DRAW_R = 0.6;
+/** Small-droplet buckets: (tone, dimmed, dot) → tone · 4 + dimmed · 2 + dot. */
+const N_BUCKETS = TYPES.length * 4;
+const SKIP = -2;
+const BIG = -1;
 const EDGE_BEND = 0.08;
 const DIM = 0.15;
 /** Label line heights in CSS px for the label boxes (font size plus a little leading). */
 const LINE_H = { root: 24, topic: 22, sub: 15, concept: 16, small: 14 } as const;
 /** Halo stroke (3.5 px) half-width plus 1 px, added around every label box. */
 const LABEL_PAD = 3;
+const HALO_PX = 3.5;
+/**
+ * Haloed labels are pre-rendered sprites (polish G2): a stroked halo cannot
+ * use Chromium's glyph cache, so re-stroking ~300 labels every frame was
+ * ~95 % of a crossfade frame at 4× CPU. At most this many sprites are built
+ * per frame (the rest draw directly that frame), and the cache is dropped
+ * past LABEL_SPRITE_CAP entries.
+ */
+const LABEL_SPRITES_PER_FRAME = 32;
+const LABEL_SPRITE_CAP = 2000;
+
+interface LabelSprite {
+  img: CanvasImageSource;
+  /** CSS px from the anchor (x centre, y top or middle) to the sprite's top-left corner. */
+  ox: number;
+  oy: number;
+  w: number;
+  h: number;
+}
 /** Curve parameters tried, in order, for a relation pill. */
 const PILL_T = [0.5, 0.36, 0.64] as const;
 /** Screen-px half-extent of anything drawn around a node centre (card half-width, widest label). */
@@ -562,9 +619,17 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
   const pts = new Float64Array(DROPLET_POINTS * 2);
   const dbuf = new Float64Array(2);
   const cards: (CardText | undefined)[] = new Array(N);
-  // Label widths per node (main line, sub line), measured once per theme/font.
-  const labelW = new Float64Array(N).fill(NaN);
-  const subW = new Float64Array(N).fill(NaN);
+  /**
+   * Text widths per font string, then per text: each string is measured once
+   * per font (cleared when the theme changes). Node labels, the "N 份素材"
+   * lines and relation pills all go through `textWidth`.
+   */
+  const textW = new Map<string, Map<string, number>>();
+  // Small-droplet batching scratch: per-node bucket (or BIG / SKIP), counting-sorted node list, per-bucket alpha.
+  const nodeBucket = new Int16Array(N);
+  const bucketCount = new Int32Array(N_BUCKETS + 1);
+  const bucketAlpha = new Float64Array(N_BUCKETS);
+  const smallIdx = new Int32Array(N);
   // Label boxes drawn this frame: x0, y0, x1, y1 per entry, owner node in lboxNode.
   const lbox = new Float64Array(4 * N);
   const lboxNode = new Int32Array(N);
@@ -578,7 +643,6 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
   let cam: Camera = { x: 0, y: 0, k: 1 };
   let clock = 0;
   let reduced = false;
-  let moving = false;
   /** `ViewState.rels` for the in-progress frame; undefined means every rel draws (Task 13). */
   let relFilter: Set<number> | undefined;
   let cardShadow: CanvasImageSource | null = null;
@@ -590,6 +654,90 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       c.font = f;
       curFont = f;
     }
+  };
+  /** Label sprites by font, then fill colour, then text; one cache per baseline (top, middle). Halo colour and DPR are fixed per cache (see `refreshTheme`, and the DPR check in `draw`). */
+  const sprites = new Map<string, Map<string, Map<string, LabelSprite>>>();
+  const spritesMid = new Map<string, Map<string, Map<string, LabelSprite>>>();
+  let nSprites = 0;
+  let spriteBudget = 0;
+  let spriteDpr = 0;
+  /** Font size in px of a `ctx.font` string. */
+  const fontPx = (f: string): number => Number(/(\d+(?:\.\d+)?)px/.exec(f)?.[1] ?? 12);
+  const buildSprite = (c: CanvasRenderingContext2D, f: string, colour: string, s: string, middle: boolean): LabelSprite | null => {
+    const px = fontPx(f);
+    const w = textWidth(c, f, s) + 2 * LABEL_PAD;
+    const h = Math.ceil(px * 1.5) + 2 * LABEL_PAD;
+    const o = offscreen(Math.ceil(w * dpr), Math.ceil(h * dpr));
+    if (!o) return null;
+    const [cv, cx] = o;
+    const oy = middle ? LABEL_PAD + 0.75 * px : LABEL_PAD;
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cx.font = f;
+    cx.textAlign = 'left';
+    cx.textBaseline = middle ? 'middle' : 'top';
+    cx.lineJoin = 'round';
+    cx.lineWidth = HALO_PX;
+    cx.strokeStyle = theme.halo;
+    cx.fillStyle = colour;
+    cx.strokeText(s, LABEL_PAD, oy);
+    cx.fillText(s, LABEL_PAD, oy);
+    return { img: cv, ox: w / 2, oy, w, h };
+  };
+  /**
+   * Draw `s` centred on `x`, its top (or middle) at `y`, in font `f` and
+   * `colour` with the theme halo, at the context's current globalAlpha and
+   * the dpr transform. Uses the cached sprite, building it within the frame's
+   * budget; otherwise strokes and fills the text directly.
+   */
+  const drawLabel = (c: CanvasRenderingContext2D, f: string, colour: string, s: string, x: number, y: number, middle: boolean): void => {
+    const cache = middle ? spritesMid : sprites;
+    let byColour = cache.get(f);
+    if (!byColour) cache.set(f, (byColour = new Map()));
+    let byText = byColour.get(colour);
+    if (!byText) byColour.set(colour, (byText = new Map()));
+    let sp = byText.get(s);
+    if (!sp && spriteBudget > 0 && ctx) {
+      spriteBudget--;
+      const built = buildSprite(c, f, colour, s, middle);
+      if (built) {
+        sp = built;
+        byText.set(s, sp);
+        nSprites++;
+      } else spriteBudget = 0; // no offscreen canvases here: draw directly from now on
+    }
+    if (sp) {
+      c.drawImage(sp.img, Math.round((x - sp.ox) * dpr) / dpr, Math.round((y - sp.oy) * dpr) / dpr, sp.w, sp.h);
+      return;
+    }
+    font(c, f);
+    c.textAlign = 'center';
+    c.textBaseline = middle ? 'middle' : 'top';
+    c.lineJoin = 'round';
+    c.lineWidth = HALO_PX;
+    c.strokeStyle = theme.halo;
+    c.fillStyle = colour;
+    c.strokeText(s, x, y);
+    c.fillText(s, x, y);
+  };
+  const clearSprites = (): void => {
+    sprites.clear();
+    spritesMid.clear();
+    nSprites = 0;
+  };
+  /** Width of `s` in font `f`, measured once (sets the font only on a cache miss). */
+  const textWidth = (c: CanvasRenderingContext2D, f: string, s: string): number => {
+    let m = textW.get(f);
+    if (!m) {
+      m = new Map();
+      textW.set(f, m);
+    }
+    let w = m.get(s);
+    if (w === undefined) {
+      font(c, f);
+      w = c.measureText(s).width;
+      m.set(s, w);
+    }
+    return w;
   };
 
   const place = (i: number): void => {
@@ -662,7 +810,7 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     if (relFilter && er[j] < REL_NAMES.length && !relFilter.has(er[j])) return false;
     place(A);
     place(B);
-    return true;
+    return rad[A] >= MIN_DRAW_R && rad[B] >= MIN_DRAW_R;
   };
 
   /** Closed droplet outline in unit space (radius 1): Catmull-Rom through the control points, or a circle when reduced. */
@@ -707,8 +855,8 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     }
     const k = kind[i];
     c.globalAlpha = alpha;
-    // Contact glow: the pre-rendered sprite, its rim ring matched to the droplet rim, nudged down and a little flattened like light pooling under a drop. Skipped while the camera moves.
-    if (!moving && tn.halo && (emphasis || k <= KIND_TOPIC || (k === KIND_CONCEPT && R >= 10))) {
+    // Contact glow: the pre-rendered sprite, its rim ring matched to the droplet rim, nudged down and a little flattened like light pooling under a drop. Always on (polish G2: no glow pop when a wheel stops).
+    if (tn.halo && (emphasis || k <= KIND_TOPIC || (k === KIND_CONCEPT && R >= 10))) {
       const ext = (R / GLOW_RIM) * (emphasis ? 1.12 : 1);
       const dy = k <= KIND_TOPIC ? 4 : 2;
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -724,7 +872,7 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     c.lineWidth = (emphasis ? 2 : EDGE_PX) / R;
     c.strokeStyle = tn.edge;
     c.stroke();
-    if (R >= 6 && theme.glass) c.drawImage(theme.glass, -1, -1, 2, 2);
+    if (R >= GLASS_MIN_R && theme.glass) c.drawImage(theme.glass, -1, -1, 2, 2);
   };
 
   const cardText = (c: CanvasRenderingContext2D, i: number): CardText => {
@@ -796,7 +944,6 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     cam = camera;
     clock = (st.time ?? (typeof performance !== 'undefined' ? performance.now() : Date.now())) / 1000;
     reduced = st.reducedMotion;
-    moving = st.moving === true;
     relFilter = st.rels;
     if (cardShadowDpr !== dpr) {
       cardShadow = cardShadowSprite(theme.cardShadow, dpr);
@@ -816,14 +963,17 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.globalAlpha = 1;
     c.clearRect(0, 0, vw, vh);
-    if (rootIdx >= 0) {
+    if (rootIdx >= 0 && theme.pool) {
+      // The theme's unit pool gradient, scaled to radius 1500·k about Agent; the fill covers exactly the viewport.
       const gx = (nodes[rootIdx].x - cam.x) * k;
       const gy = (nodes[rootIdx].y - cam.y) * k;
-      const pool = c.createRadialGradient(gx, gy, 0, gx, gy, 1500 * k);
-      pool.addColorStop(0, rgba(theme.tones[0].rgb, theme.dark ? 0.12 : 0.07));
-      pool.addColorStop(1, rgba(theme.tones[0].rgb, 0));
-      c.fillStyle = pool;
-      c.fillRect(0, 0, vw, vh);
+      const S = 1500 * k;
+      c.setTransform(dpr * S, 0, 0, dpr * S, dpr * gx, dpr * gy);
+      c.globalAlpha = theme.poolAlpha;
+      c.fillStyle = theme.pool;
+      c.fillRect(-gx / S, -gy / S, vw / S, vh / S);
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c.globalAlpha = 1;
     }
 
     // 1. Cull.
@@ -876,13 +1026,83 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       c.stroke();
     }
 
-    // 3. Droplets, back to front so Agent ends on top.
-    for (let v = nVis - 1; v >= 0; v--) {
+    // 3. Droplets. Small ones (under SMALL_R, never the hovered node) first, as
+    //    batched circles; they are sources, entities and far-out concepts, which
+    //    sit behind the large droplets anyway. Then large ones back to front so
+    //    Agent ends on top.
+    bucketCount.fill(0);
+    for (let v = 0; v < nVis; v++) {
       const i = order[v];
       const kd = kind[i];
       const lod = kd === KIND_SOURCE ? a.sourceDot : kd === KIND_ENTITY ? lodEntity : 1;
       const alpha = lod * dim[i];
-      if (alpha >= 0.01) drawDroplet(c, i, alpha, i === hi);
+      const R = rad[i];
+      if (alpha < 0.01 || R < MIN_DRAW_R) nodeBucket[i] = SKIP;
+      else if (R >= SMALL_R || i === hi) nodeBucket[i] = BIG;
+      else {
+        const b = tone[i] * 4 + (dim[i] < 1 ? 2 : 0) + (R < DOT_R ? 1 : 0);
+        nodeBucket[i] = b;
+        bucketAlpha[b] = alpha;
+        bucketCount[b + 1]++;
+      }
+    }
+    for (let b = 1; b <= N_BUCKETS; b++) bucketCount[b] += bucketCount[b - 1];
+    // Counting sort into smallIdx: bucket b holds smallIdx[bucketCount[b] .. bucketCount[b + 1]) once filled.
+    for (let v = 0; v < nVis; v++) {
+      const i = order[v];
+      const b = nodeBucket[i];
+      if (b >= 0) smallIdx[bucketCount[b]++] = i;
+    }
+    // After the fill bucketCount[b] is bucket b's end; its start is the previous bucket's end.
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.lineWidth = EDGE_PX;
+    // Highest tone first (entities, sources, then concepts), the same back-to-front order as before batching.
+    for (let b = N_BUCKETS - 1; b >= 0; b--) {
+      const s0 = b > 0 ? bucketCount[b - 1] : 0;
+      const s1 = bucketCount[b];
+      if (s1 <= s0) continue;
+      const tn = theme.tones[b >> 2];
+      const dot = (b & 1) === 1;
+      c.globalAlpha = dot ? bucketAlpha[b] * 0.8 : bucketAlpha[b];
+      c.beginPath();
+      for (let q = s0; q < s1; q++) {
+        const i = smallIdx[q];
+        const R = dot ? Math.max(rad[i], 1.2) : rad[i];
+        c.moveTo(pos[2 * i] + R, pos[2 * i + 1]);
+        c.arc(pos[2 * i], pos[2 * i + 1], R, 0, TAU);
+      }
+      if (dot) {
+        c.fillStyle = tn.solid;
+        c.fill();
+        continue;
+      }
+      c.fillStyle = tn.flat;
+      c.fill();
+      c.strokeStyle = tn.edge;
+      c.stroke();
+      // Specular highlight from GLASS_MIN_R up, where full droplets get the glass sprite.
+      let spec = false;
+      for (let q = s0; q < s1; q++) {
+        const i = smallIdx[q];
+        const R = rad[i];
+        if (R < GLASS_MIN_R) continue;
+        if (!spec) {
+          c.beginPath();
+          spec = true;
+        }
+        const ex = pos[2 * i] + SPEC.x * R;
+        const ey = pos[2 * i + 1] + SPEC.y * R;
+        c.moveTo(ex + SPEC.rx * R * SPEC_COS, ey + SPEC.rx * R * SPEC_SIN);
+        c.ellipse(ex, ey, SPEC.rx * R, SPEC.ry * R, SPEC.rot, 0, TAU);
+      }
+      if (spec) {
+        c.fillStyle = theme.spec;
+        c.fill();
+      }
+    }
+    for (let v = nVis - 1; v >= 0; v--) {
+      const i = order[v];
+      if (nodeBucket[i] === BIG) drawDroplet(c, i, (kind[i] === KIND_SOURCE ? a.sourceDot : kind[i] === KIND_ENTITY ? lodEntity : 1) * dim[i], i === hi);
     }
 
     // 4a. L2 source cards (under the labels, so concept names stay readable).
@@ -894,19 +1114,12 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       }
     }
 
-    // 4b. Labels (screen space, constant size, haloed).
-    c.textAlign = 'center';
-    c.lineJoin = 'round';
-    c.lineWidth = 3.5;
-    c.strokeStyle = theme.halo;
-    const label = (s: string, x: number, y: number): void => {
-      c.strokeText(s, x, y);
-      c.fillText(s, x, y);
-    };
-    const widthOf = (cache: Float64Array, i: number, s: string): number => {
-      if (Number.isNaN(cache[i])) cache[i] = c.measureText(s).width;
-      return cache[i];
-    };
+    // 4b. Labels (screen space, constant size, haloed; cached sprites, see drawLabel).
+    if (spriteDpr !== dpr || nSprites > LABEL_SPRITE_CAP) {
+      clearSprites();
+      spriteDpr = dpr;
+    }
+    spriteBudget = LABEL_SPRITES_PER_FRAME;
     const addBox = (i: number, halfW: number, y0: number, y1: number): void => {
       const b = 4 * nLabel;
       lbox[b] = pos[2 * i] - halfW - LABEL_PAD;
@@ -925,31 +1138,24 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       const R = rad[i];
       if (kd <= KIND_TOPIC) {
         c.globalAlpha = a.topicLabel * dim[i];
-        c.fillStyle = theme.tones[0].solid;
+        const accent = theme.tones[0].solid;
         let sub = y + R + 8;
         let w: number;
         let top: number;
         if (kd === KIND_ROOT) {
-          font(c, theme.fonts.root);
-          c.textBaseline = 'middle';
-          label(n.l, x, y);
-          w = widthOf(labelW, i, n.l);
+          drawLabel(c, theme.fonts.root, accent, n.l, x, y, true);
+          w = textWidth(c, theme.fonts.root, n.l);
           top = y - LINE_H.root / 2;
         } else {
-          font(c, theme.fonts.topic);
-          c.textBaseline = 'top';
-          label(n.l, x, sub);
-          w = widthOf(labelW, i, n.l);
+          drawLabel(c, theme.fonts.topic, accent, n.l, x, sub, false);
+          w = textWidth(c, theme.fonts.topic, n.l);
           top = sub;
           sub += 23;
         }
         let bottom = kd === KIND_ROOT ? y + LINE_H.root / 2 : top + LINE_H.topic;
         if (subLabel[i]) {
-          font(c, theme.fonts.sub);
-          c.textBaseline = 'top';
-          c.fillStyle = theme.muted;
-          label(subLabel[i], x, sub);
-          w = Math.max(w, widthOf(subW, i, subLabel[i]));
+          drawLabel(c, theme.fonts.sub, theme.muted, subLabel[i], x, sub, false);
+          w = Math.max(w, textWidth(c, theme.fonts.sub, subLabel[i]));
           bottom = sub + LINE_H.sub;
         }
         addBox(i, w / 2, top, bottom);
@@ -957,11 +1163,9 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
         const alpha = (kd === KIND_CONCEPT ? l1 : lodEntity) * dim[i];
         if (alpha < 0.01) continue;
         c.globalAlpha = alpha;
-        font(c, kd === KIND_CONCEPT ? theme.fonts.concept : theme.fonts.small);
-        c.textBaseline = 'top';
-        c.fillStyle = kd === KIND_CONCEPT ? theme.ink : theme.muted;
-        label(n.l, x, y + R + 5);
-        addBox(i, widthOf(labelW, i, n.l) / 2, y + R + 5, y + R + 5 + (kd === KIND_CONCEPT ? LINE_H.concept : LINE_H.small));
+        const f = kd === KIND_CONCEPT ? theme.fonts.concept : theme.fonts.small;
+        drawLabel(c, f, kd === KIND_CONCEPT ? theme.ink : theme.muted, n.l, x, y + R + 5, false);
+        addBox(i, textWidth(c, f, n.l) / 2, y + R + 5, y + R + 5 + (kd === KIND_CONCEPT ? LINE_H.concept : LINE_H.small));
       }
     }
 
@@ -976,7 +1180,7 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       const pillAlpha = 0.95 * (kind[ea[j]] === KIND_SOURCE || kind[eb[j]] === KIND_SOURCE ? l1 : 1);
       if (pillAlpha < 0.01 || r < 0 || r >= REL_NAMES.length || !edgeGeom(ea[j], eb[j])) continue;
       const s = REL_NAMES[r];
-      const w = c.measureText(s).width + 12;
+      const w = textWidth(c, theme.fonts.small, s) + 12;
       // Greedy de-overlap: a pill goes at the curve's midpoint, else a bit
       // towards either end, at the first spot that covers neither a placed
       // pill nor a node label; otherwise it is skipped. Stop at MAX_PILLS.
@@ -1024,13 +1228,10 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     if (nHl > 0 && hi >= 0 && onScreen[hi] === frame && kind[hi] !== KIND_SOURCE) {
       const kd = kind[hi];
       c.globalAlpha = 1;
-      c.lineWidth = 3.5;
-      c.strokeStyle = theme.halo;
-      font(c, kd === KIND_ROOT ? theme.fonts.root : kd === KIND_TOPIC ? theme.fonts.topic : kd === KIND_CONCEPT ? theme.fonts.concept : theme.fonts.small);
-      c.textBaseline = kd === KIND_ROOT ? 'middle' : 'top';
-      c.fillStyle = kd <= KIND_TOPIC ? theme.tones[0].solid : kd === KIND_CONCEPT ? theme.ink : theme.muted;
+      const f = kd === KIND_ROOT ? theme.fonts.root : kd === KIND_TOPIC ? theme.fonts.topic : kd === KIND_CONCEPT ? theme.fonts.concept : theme.fonts.small;
+      const colour = kd <= KIND_TOPIC ? theme.tones[0].solid : kd === KIND_CONCEPT ? theme.ink : theme.muted;
       const y = pos[2 * hi + 1];
-      label(nodes[hi].l, pos[2 * hi], kd === KIND_ROOT ? y : y + rad[hi] + (kd === KIND_TOPIC ? 8 : 5));
+      drawLabel(c, f, colour, nodes[hi].l, pos[2 * hi], kd === KIND_ROOT ? y : y + rad[hi] + (kd === KIND_TOPIC ? 8 : 5), kd === KIND_ROOT);
     }
 
     // 4d. Focus ring.
@@ -1079,8 +1280,8 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     },
     refreshTheme() {
       theme = readTheme(ctx);
-      labelW.fill(NaN);
-      subW.fill(NaN);
+      textW.clear();
+      clearSprites();
       cards.fill(undefined);
       cardShadowDpr = 0;
       curFont = '';

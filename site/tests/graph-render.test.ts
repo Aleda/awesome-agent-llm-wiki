@@ -10,6 +10,8 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { prepare } from '../scripts/prepare';
 import type { GraphData } from '../src/graph/build';
+import { buildGraph } from '../src/graph/build';
+import { synthIndex } from './helpers/synth';
 import { REL } from '../src/lib/schema';
 import { REL_LABEL } from '../src/lib/labels';
 import { flyTo, fitNode, screenToWorld, worldToScreen, zoomAt, K_MIN, K_MAX } from '../src/graph/camera';
@@ -488,7 +490,7 @@ describe('renderer', () => {
     expect(calls.some((c) => c.m === 'setLineDash')).toBe(true);
   });
 
-  test('no per-draw shadowBlur on the main canvas; glow comes from sprites and is skipped while moving (glass highlights stay)', () => {
+  test('no per-draw shadowBlur on the main canvas; glows come from sprites and stay on while the camera moves (polish G2)', () => {
     // Give the renderer working offscreen canvases so it builds glow sprites.
     const realCreate = document.createElement.bind(document);
     const spy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string) =>
@@ -500,15 +502,14 @@ describe('renderer', () => {
       const cam = fitNode(g.nodes[0], { w: 1000, h: 1000 }, 1);
       r.draw(cam, stateOf());
       expect(calls.some((c) => c.m === 'set:shadowBlur' && Number(c.args[0]) > 0)).toBe(false);
-      const still = calls.filter((c) => c.m === 'drawImage');
-      expect(still.length).toBeGreaterThan(0);
+      const still = calls.filter((c) => c.m === 'drawImage').map((c) => c.args[0]);
+      expect(new Set(still).size).toBeGreaterThan(1); // per-tone glows plus the shared glass sprite
       calls.length = 0;
-      r.draw(cam, stateOf({ moving: true }));
-      // While moving only the one shared glass-highlight sprite is drawn; every per-tone glow is skipped.
-      const moving = calls.filter((c) => c.m === 'drawImage');
+      // A caller that still passes the old `moving` flag gets the identical frame: no glow toggling, so no pop when a wheel stops.
+      r.draw(cam, { ...stateOf(), moving: true } as ViewState);
+      const moving = calls.filter((c) => c.m === 'drawImage').map((c) => c.args[0]);
       expect(calls.some((c) => c.m === 'set:shadowBlur' && Number(c.args[0]) > 0)).toBe(false);
-      expect(moving.length).toBeLessThan(still.length);
-      expect(new Set(moving.map((c) => c.args[0])).size).toBeLessThanOrEqual(1);
+      expect(moving).toEqual(still);
     } finally {
       spy.mockRestore();
     }
@@ -546,11 +547,11 @@ describe('renderer', () => {
       const images = calls.filter((c) => c.m === 'drawImage').length;
       expect(images).toBeGreaterThanOrEqual(2); // contact glow + glass highlights
       expect(images).toBeLessThanOrEqual(4);
-      // The only per-frame gradient is the background pool, whatever the node count.
-      expect(gradientCalls(calls)).toBeLessThanOrEqual(1);
+      // Every gradient, including the background pool, is built once per theme, never per frame (polish G2).
+      expect(gradientCalls(calls)).toBe(0);
       calls.length = 0;
       r.draw(cam, stateOf());
-      expect(gradientCalls(calls)).toBeLessThanOrEqual(1);
+      expect(gradientCalls(calls)).toBe(0);
     });
   });
 
@@ -682,6 +683,113 @@ describe('renderer', () => {
     const entityFill = (calls: Call[]) => calls.some((c) => c.m === 'fill' && styleHas(c.fillStyle, '18,52,86'));
     r3.draw(fitNode(entity, { w: 800, h: 600 }, 1), stateOf({ showEntities: true, rels: new Set() }));
     expect(entityFill(noRelsAtAll.calls)).toBe(true);
+  });
+
+  // --- polish G2: no re-render stutter on zoom.
+  describe('2,000-node crossfade cost (polish G2)', () => {
+    let big: GraphData;
+    beforeAll(() => {
+      big = buildGraph(synthIndex(2000), {});
+    });
+    const bigState = (over: Partial<ViewState> = {}): ViewState => ({ visible: new Set(big.nodes.map((n) => n.id)), reducedMotion: false, time: 1234, ...over });
+    /** Camera at zoom `k` centred on the root, 1440 × 900 like the perf harness. */
+    const camAt = (k: number) => {
+      const root = big.nodes.find((n) => n.root)!;
+      return { x: root.x - 720 / k, y: root.y - 450 / k, k };
+    };
+
+    test('small droplets are batched into one path per colour: fills stay far below the node count in the L0↔L1 crossfade', () => {
+      const { canvas, calls } = recordingCanvas();
+      const r = createRenderer(canvas, big);
+      r.resize(1440, 900, 2);
+      for (const k of [0.55, 0.6, 0.66, 1.0]) {
+        calls.length = 0;
+        r.draw(camAt(k), bigState());
+        // Droplets drawn individually: only those at least SMALL_R (8 px) on screen. Everything smaller shares a few per-colour paths.
+        const bigOnes = big.nodes.filter((n) => screenRadius(n, k) >= 8).length;
+        const fills = calls.filter((c) => c.m === 'fill').length;
+        expect(fills, `fills at k=${k}`).toBeLessThanOrEqual(bigOnes + 4 * 7 + 1);
+        expect(calls.filter((c) => c.m === 'bezierCurveTo').length).toBeLessThanOrEqual(8 * bigOnes);
+        // The sources are still drawn (as arcs inside the batched paths).
+        expect(calls.filter((c) => c.m === 'arc').length, `arcs at k=${k}`).toBeGreaterThan(100);
+      }
+    });
+
+    test('the hovered small node stays a full droplet; its unhovered neighbours are batched', () => {
+      const papers = big.nodes.filter((n) => n.t === 'paper');
+      const paper = papers[0];
+      const near = papers.slice(1).sort((a, b) => Math.hypot(a.x - paper.x, a.y - paper.y) - Math.hypot(b.x - paper.x, b.y - paper.y))[0];
+      const { canvas, calls } = recordingCanvas();
+      const r = createRenderer(canvas, big);
+      r.resize(1440, 900, 1);
+      const cam = { x: paper.x - 720, y: paper.y - 450, k: 1 };
+      r.draw(cam, bigState({ visible: new Set([paper.id, near.id]), hover: paper.id, neighbors: new Set([near.id]) }));
+      // Exactly one wobbling outline (8 segments): the hovered 6 px paper. The other paper is an arc in a batched path.
+      expect(calls.filter((c) => c.m === 'bezierCurveTo')).toHaveLength(8);
+      expect(calls.filter((c) => c.m === 'arc').length).toBeGreaterThanOrEqual(1);
+    });
+
+    test('nodes under 0.6 screen px are not drawn, nor their edges', () => {
+      const tiny: GraphData = {
+        nodes: [
+          { id: 'wiki/papers/a', t: 'paper', l: 'A', s: '', tp: [], x: 0, y: 0, r: 0.5 },
+          { id: 'wiki/papers/b', t: 'paper', l: 'B', s: '', tp: [], x: 50, y: 0, r: 0.5 },
+        ],
+        edges: [{ a: 0, b: 1, r: 0 }],
+        al: {},
+      };
+      const { canvas, calls } = recordingCanvas();
+      const r = createRenderer(canvas, tiny);
+      r.resize(200, 200, 1);
+      r.draw({ x: -100, y: -100, k: 1 }, { visible: new Set(['wiki/papers/a', 'wiki/papers/b']), reducedMotion: true, time: 0 });
+      expect(calls.filter((c) => c.m === 'arc')).toHaveLength(0);
+      expect(calls.filter((c) => c.m === 'quadraticCurveTo')).toHaveLength(0);
+    });
+
+    test('label and pill widths are measured once per font and text, never again on later frames', () => {
+      const topic = big.nodes.find((n) => n.t === 'topic' && !n.root)!;
+      const { canvas, calls } = recordingCanvas();
+      const r = createRenderer(canvas, big);
+      r.resize(1440, 900, 1);
+      const st = bigState({ hover: topic.id, neighbors: new Set(big.nodes.map((n) => n.id)) });
+      r.draw(camAt(0.6), st);
+      expect(calls.some((c) => c.m === 'measureText')).toBe(true);
+      calls.length = 0;
+      r.draw(camAt(0.6), { ...st, time: 2000 });
+      r.draw(camAt(0.6), { ...st, time: 3000 });
+      expect(calls.filter((c) => c.m === 'measureText')).toHaveLength(0);
+    });
+
+    test('haloed labels are cached sprites: no strokeText on the main canvas once built, and no rebuild on later frames', () => {
+      withSprites((sprites) => {
+        const { canvas, calls } = recordingCanvas();
+        const r = createRenderer(canvas, big);
+        r.resize(1440, 900, 2);
+        const cam = camAt(0.66);
+        // Sprites are built under a per-frame budget, so the first few frames may still stroke some labels directly.
+        for (let f = 0; f < 40; f++) r.draw(cam, bigState({ time: 1000 + 16 * f }));
+        const built = sprites.length;
+        calls.length = 0;
+        r.draw(cam, bigState({ time: 2000 }));
+        expect(calls.filter((c) => c.m === 'strokeText')).toHaveLength(0);
+        expect(calls.filter((c) => c.m === 'drawImage').length).toBeGreaterThan(100);
+        expect(sprites.length).toBe(built);
+        // Each sprite holds its text: halo stroke, then fill.
+        const spriteTexts = sprites.flatMap((s) => s.calls.filter((c) => c.m === 'fillText').map((c) => String(c.args[0])));
+        expect(spriteTexts).toContain(big.nodes.find((n) => n.root)!.l);
+      });
+    });
+
+    test('label sprites are built at most LABEL_SPRITES_PER_FRAME per frame', () => {
+      withSprites((sprites) => {
+        const { canvas } = recordingCanvas();
+        const r = createRenderer(canvas, big);
+        const before = sprites.length;
+        r.resize(1440, 900, 2);
+        r.draw(camAt(0.66), bigState());
+        expect(sprites.length - before).toBeLessThanOrEqual(32 + 2);
+      });
+    });
   });
 });
 
