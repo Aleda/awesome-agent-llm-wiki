@@ -780,6 +780,25 @@ describe('renderer', () => {
       });
     });
 
+    test('label sprites map 1:1 to device pixels: drawn size × dpr equals the sprite canvas size (dpr 2 and 1.5)', () => {
+      for (const dpr of [2, 1.5]) {
+        withSprites((sprites) => {
+          const { canvas, calls } = recordingCanvas();
+          const r = createRenderer(canvas, big);
+          r.resize(1440, 900, dpr);
+          r.draw(camAt(0.66), bigState());
+          const labelCanvases = new Set(sprites.filter((s) => s.calls.some((c) => c.m === 'fillText')).map((s) => s.canvas));
+          const draws = calls.filter((c) => c.m === 'drawImage' && labelCanvases.has(c.args[0] as HTMLCanvasElement));
+          expect(draws.length, `label sprite draws at dpr ${dpr}`).toBeGreaterThan(0);
+          for (const d of draws) {
+            const cv = d.args[0] as HTMLCanvasElement;
+            expect(Number(d.args[3]) * dpr, `width at dpr ${dpr}`).toBeCloseTo(cv.width, 9);
+            expect(Number(d.args[4]) * dpr, `height at dpr ${dpr}`).toBeCloseTo(cv.height, 9);
+          }
+        });
+      }
+    });
+
     test('label sprites are built at most LABEL_SPRITES_PER_FRAME per frame', () => {
       withSprites((sprites) => {
         const { canvas } = recordingCanvas();

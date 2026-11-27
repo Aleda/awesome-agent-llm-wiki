@@ -520,6 +520,7 @@ interface LabelSprite {
   /** CSS px from the anchor (x centre, y top or middle) to the sprite's top-left corner. */
   ox: number;
   oy: number;
+  /** Drawn size in CSS px: the sprite canvas size / dpr, so it maps 1:1 to device pixels. */
   w: number;
   h: number;
 }
@@ -681,7 +682,8 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     cx.fillStyle = colour;
     cx.strokeText(s, LABEL_PAD, oy);
     cx.fillText(s, LABEL_PAD, oy);
-    return { img: cv, ox: w / 2, oy, w, h };
+    // Drawn size is the backing store's size in CSS px, so the image maps 1:1 to device pixels (no resampling blur); ox stays the logical centre.
+    return { img: cv, ox: w / 2, oy, w: cv.width / dpr, h: cv.height / dpr };
   };
   /**
    * Draw `s` centred on `x`, its top (or middle) at `y`, in font `f` and
