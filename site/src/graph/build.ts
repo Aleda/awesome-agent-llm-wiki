@@ -7,10 +7,13 @@
  * once here, with d3-force, rather than re-run in the browser.
  *
  * Layout summary (binding decisions, task-10-brief.md):
- * - Root topic fixed at (0, 0); non-root topics fixed on a radius-1000
- *   ring, ordered by `order` (undocumented-order topics sorted after,
- *   by id), evenly spaced starting at -90deg (top) going clockwise. An
- *   auto `part-of` edge links every non-root topic to the root.
+ * - Root topic fixed at (0, 0); non-root topics fixed on a ring of
+ *   radius `ringRadius(n topics)` (1000 up to 7 topics, larger beyond so
+ *   adjacent topic labels never overlap at the L0 zoom; polish G4),
+ *   ordered by `order` (undocumented-order topics sorted after, by id),
+ *   evenly spaced starting at -90deg (top) going clockwise. The radius
+ *   ships as `GraphData.ring`. An auto `part-of` edge links every
+ *   non-root topic to the root.
  * - Concepts start at the mean of their topics' coordinates and are
  *   pulled toward their topic(s) with a link force (distance 260). A
  *   concept with no topic is pulled weakly toward root instead.
@@ -32,10 +35,11 @@
  *   across builds (spec §8.1 "新增内容时…已有节点尽量不动"): a node present
  *   in `prev` (previous build's coordinates) keeps its old position
  *   exactly (pinned via fx/fy), except a node one layout-link hop from a
- *   NEW node (one absent from `prev`), which gets a short low-alpha pass
- *   after the new nodes settle. When there is no new node the simulation
- *   is skipped and the output equals `prev` (plus the fixed ring), so
- *   repeated builds never drift.
+ *   NEW node (one absent from `prev`) or of a MOVED topic (absent from
+ *   `prev`, or re-placed because the topic count changed), which gets a
+ *   short low-alpha pass after the new nodes settle. When there is no new
+ *   node and no moved topic the simulation is skipped and the output
+ *   equals `prev` (plus the fixed ring), so repeated builds never drift.
  *   A `prev` entry whose `x` or `y` is not `Number.isFinite` (e.g. a
  *   corrupted positions file round-tripping `Infinity`/`NaN` through
  *   JSON) is treated as absent, so a bad on-disk value can never poison a
@@ -91,6 +95,8 @@ export interface GraphData {
   nodes: GNode[];
   edges: GEdge[];
   al: Record<PageId, string[]>;
+  /** Topic ring radius in world units (`ringRadius`); `initialCamera` fits it. Absent in pre-G4 data, read as 1000. */
+  ring?: number;
 }
 
 const RADIUS: Record<PageType, number> = {
@@ -104,7 +110,27 @@ const RADIUS: Record<PageType, number> = {
   raw: 0, // raw pages are never graph nodes
 };
 const ROOT_RADIUS = 60;
-const TOPIC_RING_RADIUS = 1000;
+/** Smallest topic ring radius; also the distance of the weak root pull on a topicless concept. */
+const MIN_TOPIC_RING = 1000;
+/**
+ * Topic label metrics, duplicated from render.ts / lod.ts / droplet.ts so
+ * this build-time module does not import browser code; keep them in sync.
+ * A label is a 600 18px name line (sized for a ~12-character title, CJK
+ * glyphs ≈ 1 em wide) above a 12px "N 份素材" line; it starts 8 px below
+ * the droplet and ends `LABEL_BELOW_PX` below it (8 + LINE_H.topic 22 + 1
+ * + LINE_H.sub 15), haloed by `LABEL_PAD_PX` on every side. The droplet
+ * draws at least `MIN_SCREEN_R.topic` px, its outline bulges by up to
+ * `DROPLET_INSET` of that, and each node drifts up to `DRIFT_PX` per axis.
+ */
+const TOPIC_LABEL_CHARS = 12;
+const TOPIC_FONT_PX = 18;
+const LABEL_BELOW_PX = 46;
+const LABEL_PAD_PX = 3;
+const MIN_TOPIC_SCREEN_R = 24;
+const DROPLET_INSET = 0.12;
+const DRIFT_PX = 3;
+/** L0 reference zoom (`LEVEL_SCALE[0]` in lod.ts) at which topic labels must not overlap. */
+const L0_SCALE = 0.35;
 const TOPIC_LINK_DISTANCE = 260;
 /**
  * Source attach distance (source -> concept / fallback target). Raised from
@@ -255,6 +281,32 @@ function orgNameOf(info: PageInfo, idx: GeneratedIndex): string | undefined {
   return orgEntry.name;
 }
 
+/**
+ * World-unit gap the ring keeps between adjacent topic droplets so their
+ * droplet + label boxes never overlap at the L0 zoom (`L0_SCALE`), at any
+ * angle around the ring: two boxes clear when `dx ≥ box width` or
+ * `dy ≥ box height`, and a centre distance of the box diagonal (both
+ * nodes' drift included) guarantees one of them. Converted to world units
+ * at the L0 zoom.
+ */
+export function topicLabelGapWorld(maxTopicR: number): number {
+  const rPx = Math.max(maxTopicR * L0_SCALE, MIN_TOPIC_SCREEN_R);
+  const w = TOPIC_LABEL_CHARS * TOPIC_FONT_PX + 2 * LABEL_PAD_PX + 2 * DRIFT_PX;
+  const h = rPx * (1 + DROPLET_INSET) + rPx + LABEL_BELOW_PX + LABEL_PAD_PX + 2 * DRIFT_PX;
+  return Math.ceil(Math.hypot(w, h) / L0_SCALE);
+}
+
+/**
+ * Topic ring radius for `count` non-root topics (polish G4):
+ * `max(1000, count · (2·maxTopicR + labelGapWorld) / 2π)`, rounded up.
+ * Stays 1000 up to 7 topics; beyond that the ring grows so each topic
+ * gets its droplet plus a label gap of arc.
+ */
+export function ringRadius(count: number, maxTopicR: number): number {
+  const need = (count * (2 * maxTopicR + topicLabelGapWorld(maxTopicR))) / (2 * Math.PI);
+  return Math.max(MIN_TOPIC_RING, Math.ceil(need));
+}
+
 /** Evenly spaced ring angle for the `index`-th of `count` topics, starting at -90deg (top) going clockwise. */
 function ringAngle(index: number, count: number): number {
   return -Math.PI / 2 + (2 * Math.PI * index) / count;
@@ -320,7 +372,12 @@ export function buildGraph(
   });
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
 
-  // Fixed positions: root at origin, topics evenly on the ring.
+  // Fixed positions: root at origin, topics evenly on the ring. A topic
+  // whose ring position differs from `prev` (new, or re-spaced because the
+  // topic count changed) is "moved": its neighbours get the low-alpha pass.
+  const maxTopicR = topicEntries.reduce((m, [id]) => Math.max(m, nodeById.get(id)!.r), 0);
+  const ring = ringRadius(topicEntries.length, maxTopicR);
+  const movedTopics = new Set<PageId>();
   if (rootId !== undefined) {
     const root = nodeById.get(rootId)!;
     root.fx = 0;
@@ -330,8 +387,10 @@ export function buildGraph(
   }
   topicEntries.forEach(([id], i) => {
     const angle = ringAngle(i, topicEntries.length);
-    const x = Math.round(TOPIC_RING_RADIUS * Math.cos(angle));
-    const y = Math.round(TOPIC_RING_RADIUS * Math.sin(angle));
+    const x = Math.round(ring * Math.cos(angle));
+    const y = Math.round(ring * Math.sin(angle));
+    const prevPos = finitePrevPos(prev, id);
+    if (prevPos === undefined || prevPos[0] !== x || prevPos[1] !== y) movedTopics.add(id);
     const node = nodeById.get(id)!;
     node.fx = x;
     node.fy = y;
@@ -347,7 +406,7 @@ export function buildGraph(
 
   if (rootId !== undefined) {
     for (const [id] of topicEntries) {
-      links.push({ source: id, target: rootId, distance: TOPIC_RING_RADIUS });
+      links.push({ source: id, target: rootId, distance: ring });
       autoTopicRootEdges.push([id, rootId]);
     }
   }
@@ -364,7 +423,7 @@ export function buildGraph(
       } else if (rootId !== undefined) {
         // concept with no topic: pulled weakly toward root (longer
         // distance -> weaker pull, given shared link strength).
-        links.push({ source: id, target: rootId, distance: TOPIC_RING_RADIUS });
+        links.push({ source: id, target: rootId, distance: MIN_TOPIC_RING });
       }
     } else if (SOURCE_TYPES.has(info.type)) {
       const strongest = strongestConceptTarget(id, idx);
@@ -435,15 +494,17 @@ export function buildGraph(
   }
 
   // Stability (spec §8.1 "已有节点尽量不动"): a node with a valid prev
-  // position is pinned, unless it is one layout-link hop from a new node;
-  // those neighbours are released only for a short low-alpha pass after the
-  // new nodes have settled. With no new node at all, nothing is simulated
-  // and every coordinate is exactly the previous one.
-  if (newIds.size > 0) {
+  // position is pinned, unless it is one layout-link hop from a new node
+  // or a moved topic; those neighbours are released only for a short
+  // low-alpha pass after the new nodes have settled. With no new node and
+  // no moved topic, nothing is simulated and every coordinate is exactly
+  // the previous one.
+  if (newIds.size > 0 || movedTopics.size > 0) {
+    const changed = new Set<PageId>([...newIds, ...movedTopics]);
     const neighbours = new Set<PageId>();
     for (const l of links) {
-      if (newIds.has(l.source) && !newIds.has(l.target)) neighbours.add(l.target);
-      if (newIds.has(l.target) && !newIds.has(l.source)) neighbours.add(l.source);
+      if (changed.has(l.source) && !changed.has(l.target)) neighbours.add(l.target);
+      if (changed.has(l.target) && !changed.has(l.source)) neighbours.add(l.source);
     }
     const pinned: BuildNode[] = [];
     for (const node of nodes) {
@@ -470,7 +531,7 @@ export function buildGraph(
       )
       .stop();
 
-    simulation.tick(TICKS);
+    if (newIds.size > 0) simulation.tick(TICKS);
 
     // Low-alpha pass: let the new nodes' direct neighbours make room.
     const released = pinned.filter((n) => neighbours.has(n.id));
@@ -548,5 +609,5 @@ export function buildGraph(
     return out;
   });
 
-  return { nodes: outNodes, edges, al };
+  return { nodes: outNodes, edges, al, ring };
 }

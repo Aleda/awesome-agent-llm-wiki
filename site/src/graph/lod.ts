@@ -54,10 +54,22 @@ export function isRootNode(n: Pick<GNode, 'root'>): boolean {
   return n.root === true;
 }
 
+/**
+ * Zoom below which the root/topic floors shrink in proportion to `k`
+ * (equal to camera.ts `K_MIN`, duplicated to avoid an import cycle). Only a
+ * ring larger than 1000 makes the initial view go below it (polish G4);
+ * there the droplets keep the world size they had at this zoom, so the
+ * ring's spacing, which is world-scale, keeps them apart.
+ */
+export const FULL_FLOOR_K = 0.1;
+
 /** Drawn droplet radius in CSS px at zoom `k`. Task 12's circle hit test should divide this by `k` to get world units. */
 export function screenRadius(n: Pick<GNode, 't' | 'r' | 'root'>, k: number): number {
   const base = n.r * k;
-  if (n.t === 'topic') return Math.max(base, isRootNode(n) ? MIN_SCREEN_R.root : MIN_SCREEN_R.topic);
+  if (n.t === 'topic') {
+    const floor = isRootNode(n) ? MIN_SCREEN_R.root : MIN_SCREEN_R.topic;
+    return Math.max(base, k < FULL_FLOOR_K ? (floor * k) / FULL_FLOOR_K : floor);
+  }
   if (n.t === 'concept') return Math.max(base, MIN_SCREEN_R.concept);
   return base;
 }

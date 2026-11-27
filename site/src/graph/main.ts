@@ -22,7 +22,7 @@ import type { GNode, GraphData } from './build';
 import type { PageId } from '../lib/content-index';
 import { BASE, toRoute } from '../lib/routes';
 import { TYPE_LABEL } from '../lib/labels';
-import { type Camera, flyTo, frameCluster, initialCamera, screenToWorld, worldToScreen, zoomAt } from './camera';
+import { type Camera, flyTo, frameCluster, initialCamera, screenToWorld, worldToScreen, zoomAt, zoomFloor } from './camera';
 import { LEVEL_SCALE, isRootNode, levelOf } from './lod';
 import { buildQuadtree, createLoop, createRenderer, type Renderer, type ViewState } from './render';
 import { clickAction, frameMembers, hitTest, isSource, neighbors, relatedSources } from './interaction';
@@ -273,7 +273,10 @@ export async function initGraph(root: HTMLElement): Promise<void> {
   const barH = (): number => (bar ? bar.offsetTop + bar.offsetHeight : 0);
 
   const maxTopicR = data.nodes.reduce((m, n) => (n.t === 'topic' && !isRootNode(n) ? Math.max(m, n.r) : m), 0);
-  const initialCam = (): Camera => initialCamera({ w: vw, h: vh, top: barH() }, maxTopicR, [centreNode.x, centreNode.y]);
+  const ring = typeof data.ring === 'number' && data.ring > 0 ? data.ring : undefined;
+  const initialCam = (): Camera => initialCamera({ w: vw, h: vh, top: barH() }, maxTopicR, [centreNode.x, centreNode.y], ring);
+  /** Zoom-out limit: `K_MIN`, or lower when a large topic ring needs it to fit (polish G4). */
+  const kMin = (): number => zoomFloor(initialCam());
   /**
    * Camera for `n` at level `z` in the area below the top bar and beside the
    * panel: `frameCluster` frames a topic with its concepts (L1) and a concept
@@ -692,7 +695,7 @@ export async function initGraph(root: HTMLElement): Promise<void> {
   let down: { p: [number, number]; cam: Camera; moved: boolean } | null = null;
   const zoomBy = (at: [number, number], f: number): void => {
     stopFlight();
-    cam = zoomAt(cam, at, f);
+    cam = zoomAt(cam, at, f, kMin());
     // Mid-drag: rebase the drag on the zoomed camera, or the next move reverts the zoom.
     if (down) {
       const [p] = [...pointers.values()];
@@ -755,7 +758,7 @@ export async function initGraph(root: HTMLElement): Promise<void> {
     pointers.set(e.pointerId, p);
     if (pinch && pointers.size >= 2) {
       const next = pinchOf();
-      cam = zoomAt(cam, next.mid, next.dist / pinch.dist);
+      cam = zoomAt(cam, next.mid, next.dist / pinch.dist, kMin());
       cam = { ...cam, x: cam.x - (next.mid[0] - pinch.mid[0]) / cam.k, y: cam.y - (next.mid[1] - pinch.mid[1]) / cam.k };
       pinch = next;
       cameraChanged();
@@ -803,7 +806,7 @@ export async function initGraph(root: HTMLElement): Promise<void> {
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     const centre: [number, number] = [vw / 2, (barH() + vh) / 2];
     const keyZoom = (f: number): void => {
-      const to = zoomAt(flight ? flight.to : cam, centre, f);
+      const to = zoomAt(flight ? flight.to : cam, centre, f, kMin());
       flyCam(to, KEY_FLY_MS);
     };
     if (e.key === '+' || e.key === '=') keyZoom(KEY_ZOOM);

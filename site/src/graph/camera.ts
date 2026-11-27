@@ -19,7 +19,12 @@ export interface Camera {
   k: number;
 }
 
-/** Zoom limits: the whole 1000-radius topic ring fits a phone at `K_MIN`; `K_MAX` is well past L2. */
+/**
+ * Zoom limits: the 1000-radius topic ring fits a phone at `K_MIN`; `K_MAX`
+ * is well past L2. A larger ring (polish G4) can need less than `K_MIN` to
+ * fit; `initialCamera` then goes below it and the caller passes that k to
+ * `zoomAt` as the floor (`zoomFloor`).
+ */
 export const K_MIN = 0.1;
 export const K_MAX = 6;
 
@@ -31,9 +36,9 @@ export function screenToWorld(c: Camera, p: [number, number]): [number, number] 
   return [p[0] / c.k + c.x, p[1] / c.k + c.y];
 }
 
-/** Multiply the zoom by `factor` (clamped to `[K_MIN, K_MAX]`) while the world point under `screen` stays under it. */
-export function zoomAt(c: Camera, screen: [number, number], factor: number): Camera {
-  const k = Math.min(K_MAX, Math.max(K_MIN, c.k * factor));
+/** Multiply the zoom by `factor` (clamped to `[kMin, K_MAX]`, `kMin` defaulting to `K_MIN`) while the world point under `screen` stays under it. */
+export function zoomAt(c: Camera, screen: [number, number], factor: number, kMin: number = K_MIN): Camera {
+  const k = Math.min(K_MAX, Math.max(kMin, c.k * factor));
   const [wx, wy] = screenToWorld(c, screen);
   return { x: wx - screen[0] / k, y: wy - screen[1] / k, k };
 }
@@ -160,23 +165,33 @@ export function frameCluster(focus: XY, cluster: XY[], view: { w: number; h: num
  * (labels are fixed screen px, so no world-unit margin works).
  */
 export const RING_MARGIN_PX = 80;
-/** Radius of the topic ring set by build.ts. */
+/** Topic ring radius for graph data without a `ring` field (pre-G4), and build.ts's minimum ring. */
 export const TOPIC_RING = 1000;
 
 /**
- * Initial L0 overview (Ruling R16): the whole topic ring fits in the
- * `view.w` × (`view.h` − `view.top`) area below the top bar, centred on
- * `centre` (the root) at screen `(w / 2, (top + h) / 2)`:
- * `k = min(LEVEL_SCALE[0], (min(w, h − top) / 2 − 80) / (1000 + maxTopicR))`,
- * clamped to `[K_MIN, K_MAX]`.
+ * Initial L0 overview (Ruling R16, polish G4): the whole topic ring of
+ * radius `ring` (`GraphData.ring`) fits in the `view.w` × (`view.h` −
+ * `view.top`) area below the top bar, centred on `centre` (the root) at
+ * screen `(w / 2, (top + h) / 2)`:
+ * `fit = (min(w, h − top) / 2 − 80) / (ring + maxTopicR)`,
+ * `k = min(LEVEL_SCALE[0], fit)` clamped to `[min(K_MIN, fit), K_MAX]`, so
+ * a large ring can go below `K_MIN` and still fit. A non-positive `fit`
+ * (viewport smaller than the margins) clamps to `K_MIN`.
  */
 export function initialCamera(
   view: { w: number; h: number; top: number },
   maxTopicR: number,
   centre: [number, number] = [0, 0],
+  ring: number = TOPIC_RING,
 ): Camera {
   const availH = view.h - view.top;
-  const fit = (Math.min(view.w, availH) / 2 - RING_MARGIN_PX) / (TOPIC_RING + Math.max(0, maxTopicR));
-  const k = Math.min(K_MAX, Math.max(K_MIN, Math.min(LEVEL_SCALE[0], fit)));
+  const fit = (Math.min(view.w, availH) / 2 - RING_MARGIN_PX) / (ring + Math.max(0, maxTopicR));
+  const floor = fit > 0 ? Math.min(K_MIN, fit) : K_MIN;
+  const k = Math.min(K_MAX, Math.max(floor, Math.min(LEVEL_SCALE[0], fit)));
   return { x: centre[0] - view.w / (2 * k), y: centre[1] - (view.top + view.h) / (2 * k), k };
+}
+
+/** Lowest zoom `zoomAt` may reach given the initial view: `K_MIN`, or the initial k when a large ring needs less. */
+export function zoomFloor(initial: Camera): number {
+  return Math.min(K_MIN, initial.k);
 }
