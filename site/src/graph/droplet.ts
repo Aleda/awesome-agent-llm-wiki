@@ -18,7 +18,7 @@ export const DROPLET_POINTS = 8;
 const A2 = 0.055;
 const A3 = 0.035;
 const BREATH = 0.025;
-const DRIFT_AMP = 3;
+export const DRIFT_AMP = 3;
 /**
  * Worst inward dent of the outline as a fraction of r: wobble and squash
  * together, (1 − 0.09)·(1 − 0.025) ≈ 0.887, rounded up. Edges are trimmed

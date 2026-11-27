@@ -36,7 +36,10 @@
  *     hovering, only the hovered node and its neighbours). Each label box
  *     is kept only if it clears every box already kept (by a gap that
  *     covers drift and a 2 % zoom) and every `ViewState.reserved` rect,
- *     up to one label per LABEL_AREA_PX of screen. The placement is cached:
+ *     up to one label per LABEL_AREA_PX of screen. Root and topic labels
+ *     have alternative spots (above, shifted inward or outward, see
+ *     `fitLabel`) and stay inside the viewport (final fix F2); the drawn box
+ *     is the kept spot. The placement is cached:
  *     it is redone only when k moves more than 2 %, the view leaves the
  *     slack, or the visible set, hover, focus, reserved rects, size or
  *     theme change; a pan just moves the kept labels with their nodes.
@@ -52,7 +55,7 @@ import type { PageType } from '../lib/schema';
 import { REL_LABEL, TYPE_LABEL } from '../lib/labels';
 import type { Camera } from './camera';
 import { CARD_H, CARD_W, isRootNode, lodAlpha, nodeLabelAlpha, screenRadius } from './lod';
-import { breath, DROPLET_INSET, DROPLET_POINTS, dropletInto, driftInto } from './droplet';
+import { breath, DRIFT_AMP, DROPLET_INSET, DROPLET_POINTS, dropletInto, driftInto } from './droplet';
 
 export interface ViewState {
   hover?: PageId;
@@ -1044,21 +1047,32 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
   let entBox = new Int32Array(256);
   let nEnt = 0;
   const geom = new Float64Array(4);
-  /** Screen box (halo included) of node i's label with its anchor at (x, y) and droplet radius R, into `geom`. */
-  const labelGeom = (c: CanvasRenderingContext2D, i: number, x: number, y: number, R: number): void => {
+  /**
+   * Root/topic label placement chosen by the placement pass (final fix F2):
+   * `lAbove[i]` 1 = above the droplet (else below), `lShift[i]` = horizontal
+   * screen-px offset of the label centre from the anchor. Both are read by
+   * `labelGeom`, so the drawn box, `labelBoxes()` and the pills' clash
+   * check all use the placement that was kept.
+   */
+  const lAbove = new Uint8Array(N);
+  const lShift = new Float64Array(N);
+  /** Screen box (halo included) of node i's label with its anchor at (x, y) and droplet radius R, into `geom`; root/topic labels honour lAbove/lShift. Returns the text top. */
+  const labelGeom = (c: CanvasRenderingContext2D, i: number, x: number, y: number, R: number): number => {
     const kd = kind[i];
     const n = nodes[i];
     let halfW: number;
     let top: number;
     let bottom: number;
     if (kd <= KIND_TOPIC) {
-      top = y + R + 8;
       halfW = textWidth(c, kd === KIND_ROOT ? theme.fonts.root : theme.fonts.topic, n.l) / 2;
-      bottom = top + (kd === KIND_ROOT ? LINE_H.root : LINE_H.topic);
+      let hgt = kd === KIND_ROOT ? LINE_H.root : LINE_H.topic;
       if (subLabel[i]) {
         halfW = Math.max(halfW, textWidth(c, theme.fonts.sub, subLabel[i]) / 2);
-        bottom += 1 + LINE_H.sub;
+        hgt += 1 + LINE_H.sub;
       }
+      top = lAbove[i] ? y - R - 8 - hgt : y + R + 8;
+      bottom = top + hgt;
+      x += lShift[i];
     } else {
       top = y + R + 5;
       halfW = textWidth(c, kd === KIND_CONCEPT ? theme.fonts.concept : theme.fonts.small, n.l) / 2;
@@ -1068,6 +1082,7 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     geom[1] = top - LABEL_PAD;
     geom[2] = x + halfW + LABEL_PAD;
     geom[3] = bottom + LABEL_PAD;
+    return top;
   };
   /** Label alpha of node i at zoom k from the zoom level alone (hover dimming aside): root/topics always 1. */
   const labelAlpha = (i: number, k: number, showEntities: boolean): number => {
@@ -1077,9 +1092,10 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     // Entity labels keep the plain L1 ramp, the same as their dots, so a label never shows before its dot.
     return kd === KIND_ENTITY && showEntities ? nodeLabelAlpha(0, k) : 0;
   };
-  const hitsReserved = (b: ArrayLike<number>, res: readonly ScreenRect[] | undefined): boolean => {
+  /** True if box `b`, grown by `pad` px on every side, overlaps a reserved rect. */
+  const hitsReserved = (b: ArrayLike<number>, res: readonly ScreenRect[] | undefined, pad = 0): boolean => {
     if (!res) return false;
-    for (const r of res) if (b[0] < r.x1 && b[2] > r.x0 && b[1] < r.y1 && b[3] > r.y0) return true;
+    for (const r of res) if (b[0] - pad < r.x1 && b[2] + pad > r.x0 && b[1] - pad < r.y1 && b[3] + pad > r.y0) return true;
     return false;
   };
   const sameReserved = (res: readonly ScreenRect[] | undefined): boolean => {
@@ -1091,8 +1107,19 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     }
     return true;
   };
-  /** True if box `geom` (anchor ax, ay, radius R) comes within the drift/zoom gap of a placed box. */
-  const clashes = (ax: number, ay: number, R: number, gx0: number, gy0: number): boolean => {
+  /** True if box `b` (anchor ax, ay, radius R) comes within the drift/zoom gap of box `q` (anchor qx, qy, radius qR). */
+  const nearBox = (b: ArrayLike<number>, ax: number, ay: number, R: number, q: ArrayLike<number>, qo: number, qx: number, qy: number, qR: number): boolean => {
+    const mx = PLACE_GAP + PLACE_ZOOM_GAP * Math.abs(ax - qx);
+    const my = PLACE_GAP + PLACE_ZOOM_GAP * (Math.abs(ay - qy) + R + qR);
+    return b[0] < q[qo + 2] + mx && b[2] + mx > q[qo] && b[1] < q[qo + 3] + my && b[3] + my > q[qo + 1];
+  };
+  /**
+   * The first placed box (other than `skip`) that box `geom` (anchor ax, ay,
+   * radius R) comes within the drift/zoom gap of, or -1. A box moved by the
+   * root/topic repair (see `fitLabel`) keeps stale grid entries at its old
+   * cells; they read the current `pbox`, so they only cost a redundant test.
+   */
+  const clashWith = (ax: number, ay: number, R: number, gx0: number, gy0: number, skip = -1): number => {
     const x0 = geom[0] - GRID_REACH - PLACE_GAP;
     const x1 = geom[2] + GRID_REACH + PLACE_GAP;
     const c0 = Math.max(0, Math.floor((x0 - gx0) / GRID_PX));
@@ -1103,13 +1130,11 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       for (let col = c0; col <= c1; col++) {
         for (let e = gridHead[row * gridW + col]; e >= 0; e = entNext[e]) {
           const p = entBox[e];
-          const mx = PLACE_GAP + PLACE_ZOOM_GAP * Math.abs(ax - panc[3 * p]);
-          const my = PLACE_GAP + PLACE_ZOOM_GAP * (Math.abs(ay - panc[3 * p + 1]) + R + panc[3 * p + 2]);
-          if (geom[0] < pbox[4 * p + 2] + mx && geom[2] + mx > pbox[4 * p] && geom[1] < pbox[4 * p + 3] + my && geom[3] + my > pbox[4 * p + 1]) return true;
+          if (p !== skip && nearBox(geom, ax, ay, R, pbox, 4 * p, panc[3 * p], panc[3 * p + 1], panc[3 * p + 2])) return p;
         }
       }
     }
-    return false;
+    return -1;
   };
   const gridAdd = (p: number, gx0: number, gy0: number): void => {
     const gh = gridHead.length / gridW;
@@ -1133,6 +1158,85 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
         gridHead[cell] = nEnt++;
       }
     }
+  };
+  /** Root/topic label spots (final fix F2): below, above, below/above shifted toward the viewport interior, then away from it. */
+  const LABEL_SPOTS = 6;
+  /**
+   * Put root/topic label i at spot `spot` for anchor (ax, ay), radius R:
+   * sets lAbove/lShift and `geom`. False if the spot doesn't exist (a shift
+   * that clamps to nothing) or, for an anchor on screen, if the box isn't
+   * fully inside the viewport by DRIFT_AMP (a kept topic label is never cut
+   * off at the edge). Shifts move the label centre by up to half its width
+   * (so it still overlaps its droplet's column), clamped inside the
+   * viewport.
+   */
+  const labelSpot = (c: CanvasRenderingContext2D, i: number, spot: number, ax: number, ay: number, R: number): boolean => {
+    const m = DRIFT_AMP;
+    lAbove[i] = spot & 1;
+    lShift[i] = 0;
+    labelGeom(c, i, ax, ay, R);
+    const onView = ax >= 0 && ax <= vw && ay >= 0 && ay <= vh;
+    if (spot >= 2) {
+      const half = (geom[2] - geom[0]) / 2;
+      const inward = ax < vw / 2 ? 1 : -1;
+      // Interior shift: just enough to bring a cut label inside the viewport, else half the width inward; then the same outward.
+      let s = spot < 4 ? (geom[0] < m ? m - geom[0] : geom[2] > vw - m ? vw - m - geom[2] : inward * half) : -inward * half;
+      s = Math.max(-half, Math.min(half, s));
+      if (onView) s = Math.max(m - geom[0], Math.min(vw - m - geom[2], s));
+      if (Math.abs(s) < 1) return false;
+      lShift[i] = s;
+      labelGeom(c, i, ax, ay, R);
+    }
+    return !(onView && (geom[0] < m || geom[2] > vw - m || geom[3] > vh - m));
+  };
+  const spotBox = new Float64Array(4);
+  /**
+   * Find a spot for node i's label (anchor ax, ay, radius R, placement
+   * screen space) inside the placement region, clear of every reserved rect
+   * and every placed box. Leaves it in
+   * `geom` and returns true, or false if none. Concepts and entities have
+   * one spot, below. Root and topic labels (final fix F2) try their
+   * LABEL_SPOTS in order; if all are taken and the only blocker of some
+   * spot is another root/topic label, that label is moved to one of its own
+   * free spots (one level of repair, so the greedy order can't strand a
+   * topic label next to the root on a phone). The moved label's `pbox` is
+   * updated in place and re-added to the grid.
+   */
+  const fitLabel = (c: CanvasRenderingContext2D, i: number, ax: number, ay: number, R: number, rx0: number, ry0: number, rx1: number, ry1: number, res: readonly ScreenRect[] | undefined): boolean => {
+    const open = (): boolean => !(geom[2] < rx0 || geom[0] > rx1 || geom[3] < ry0 || geom[1] > ry1) && !hitsReserved(geom, res);
+    if (kind[i] > KIND_TOPIC) {
+      labelGeom(c, i, ax, ay, R);
+      return open() && clashWith(ax, ay, R, rx0, ry0) < 0;
+    }
+    for (let spot = 0; spot < LABEL_SPOTS; spot++) {
+      if (labelSpot(c, i, spot, ax, ay, R) && open() && clashWith(ax, ay, R, rx0, ry0) < 0) return true;
+    }
+    // Repair: move a lone root/topic blocker to another of its spots.
+    for (let spot = 0; spot < LABEL_SPOTS; spot++) {
+      if (!labelSpot(c, i, spot, ax, ay, R) || !open()) continue;
+      const b = clashWith(ax, ay, R, rx0, ry0);
+      const j = plList[b];
+      if (kind[j] > KIND_TOPIC || clashWith(ax, ay, R, rx0, ry0, b) >= 0) continue;
+      spotBox.set(geom);
+      const jx = panc[3 * b];
+      const jy = panc[3 * b + 1];
+      const jR = panc[3 * b + 2];
+      const jAbove = lAbove[j];
+      const jShift = lShift[j];
+      for (let js = 0; js < LABEL_SPOTS; js++) {
+        if (!labelSpot(c, j, js, jx, jy, jR) || (lAbove[j] === jAbove && lShift[j] === jShift) || !open()) continue;
+        if (nearBox(geom, jx, jy, jR, spotBox, 0, ax, ay, R) || clashWith(jx, jy, jR, rx0, ry0, b) >= 0) continue;
+        pbox.set(geom, 4 * b);
+        gridAdd(b, rx0, ry0);
+        labelSpot(c, i, spot, ax, ay, R);
+        return true;
+      }
+      lAbove[j] = jAbove;
+      lShift[j] = jShift;
+    }
+    lAbove[i] = 0;
+    lShift[i] = 0;
+    return false;
   };
   /**
    * The placement pass (see the header, step 4): fills `plList` with the
@@ -1183,9 +1287,7 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
         const ax = (n.x - pX) * k;
         const ay = (n.y - pY) * k;
         const R = screenRadius(n, k);
-        labelGeom(c, i, ax, ay, R);
-        if (geom[2] < rx0 || geom[0] > rx1 || geom[3] < ry0 || geom[1] > ry1) continue;
-        if (hitsReserved(geom, res) || clashes(ax, ay, R, rx0, ry0)) continue;
+        if (!fitLabel(c, i, ax, ay, R, rx0, ry0, rx1, ry1, res)) continue;
         const p = nPl++;
         plList[p] = i;
         pbox.set(geom, 4 * p);
@@ -1431,15 +1533,16 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       if (alpha < 0.01) continue;
       const x = pos[2 * i];
       const y = pos[2 * i + 1];
-      labelGeom(c, i, x, y, rad[i]);
+      const top = labelGeom(c, i, x, y, rad[i]);
       if (geom[2] < 0 || geom[0] > vw || geom[3] < 0 || geom[1] > vh || hitsReserved(geom, res)) continue;
       const kd = kind[i];
       const n = nodes[i];
       c.globalAlpha = alpha;
       if (kd <= KIND_TOPIC) {
-        const top = y + rad[i] + 8;
-        drawLabel(c, kd === KIND_ROOT ? theme.fonts.root : theme.fonts.topic, accent, n.l, x, top);
-        if (subLabel[i]) drawLabel(c, theme.fonts.sub, theme.muted, subLabel[i], x, top + (kd === KIND_ROOT ? LINE_H.root : LINE_H.topic) + 1);
+        // The placement's side (below/above) and shift, the same box labelBoxes() reports.
+        const lx = x + lShift[i];
+        drawLabel(c, kd === KIND_ROOT ? theme.fonts.root : theme.fonts.topic, accent, n.l, lx, top);
+        if (subLabel[i]) drawLabel(c, theme.fonts.sub, theme.muted, subLabel[i], lx, top + (kd === KIND_ROOT ? LINE_H.root : LINE_H.topic) + 1);
       } else {
         drawLabel(c, kd === KIND_CONCEPT ? theme.fonts.concept : theme.fonts.small, kd === KIND_CONCEPT ? theme.ink : theme.muted, n.l, x, y + rad[i] + 5);
       }

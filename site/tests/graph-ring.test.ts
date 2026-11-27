@@ -48,8 +48,12 @@ function ringGraph(n: number): GraphData {
   return g;
 }
 
-/** A 2D context stand-in: no-op drawing, `measureText` = glyph count × the current font's px size (CJK-width worst case). */
-function fakeCanvas(): HTMLCanvasElement {
+/** Glyph width as a fraction of the font px: 1 for every glyph (CJK-width worst case), or Latin 0.5 for ASCII (Chromium system-ui 600 18px "Continual Learning" measures 158 px = 0.49 per glyph). */
+const CJK_WIDTH = (): number => 1;
+const LATIN_WIDTH = (ch: string): number => (ch.charCodeAt(0) < 128 ? 0.5 : 1);
+
+/** A 2D context stand-in: no-op drawing, `measureText` = Σ glyph width × the current font's px size (CJK-width worst case by default). */
+function fakeCanvas(glyph: (ch: string) => number = CJK_WIDTH): HTMLCanvasElement {
   const state: Record<string | symbol, unknown> = { globalAlpha: 1, fillStyle: '#000', strokeStyle: '#000', font: '10px sans-serif' };
   const ctx = new Proxy(state, {
     get(target, prop) {
@@ -57,7 +61,7 @@ function fakeCanvas(): HTMLCanvasElement {
       return (...args: unknown[]) => {
         if (prop === 'measureText') {
           const px = Number(/(\d+(?:\.\d+)?)px/.exec(String(target.font))?.[1] ?? 10);
-          return { width: [...String(args[0])].length * px };
+          return { width: [...String(args[0])].reduce((s, ch) => s + glyph(ch), 0) * px };
         }
         if (prop === 'createRadialGradient' || prop === 'createLinearGradient') return { addColorStop: () => undefined };
         return undefined;
@@ -188,7 +192,15 @@ describe('initialCamera reads the ring (polish G4, ruling items 2 and 3)', () =>
 });
 
 describe('label density at the initial camera (polish G5, carried ruling R44)', () => {
-  test.each([4, 8, 16])('%i topics on 375×667: no two drawn label boxes overlap, and the root keeps its label', (n) => {
+  /**
+   * Minimum topic labels drawn (final fix F2). With 12-glyph CJK-width
+   * labels (222 px with halo) on a 375 px phone, the left and right topic
+   * labels can't share a row with each other or with the root label, so at
+   * most the root plus 3 topics fit; the alternative spots and the repair
+   * reach that for every ring size (before F2: 2).
+   */
+  const MIN_TOPIC_LABELS = 3;
+  test.each([4, 8, 16])(`%i topics on 375×667: no two drawn label boxes overlap, the root keeps its label, ≥ ${MIN_TOPIC_LABELS} topic labels drawn`, (n) => {
     const g = ringGraph(n);
     const view = { w: 375, h: 667 };
     const cam = initialCamera({ ...view, top: TOP }, maxTopicR(g), [0, 0], g.ring);
@@ -198,8 +210,53 @@ describe('label density at the initial camera (polish G5, carried ruling R44)', 
       r.draw(cam, { visible: new Set(g.nodes.map((x) => x.id)), reducedMotion, time, reserved: [{ x0: 0, y0: 0, x1: view.w, y1: TOP }] });
       const boxes = r.labelBoxes();
       expect(boxes.map((b) => b.id)).toContain(g.nodes.find(isRootNode)!.id);
+      expect(boxes.filter((b) => b.id.startsWith('wiki/topics/t')).length).toBeGreaterThanOrEqual(MIN_TOPIC_LABELS);
       for (let p = 0; p < boxes.length; p++)
         for (let q = p + 1; q < boxes.length; q++) expect(overlap(boxes[p], boxes[q]), `${boxes[p].id} vs ${boxes[q].id}`).toBe(false);
+    }
+  });
+});
+
+describe('every topic label drawn at the initial view on phones (final fix F2, ruling R48)', () => {
+  /** Real content's shape: root + 4 topics on ring 1000, real titles and source counts, w as build.ts gives it. */
+  const realShaped = (): GraphData => {
+    const node = (id: string, l: string, x: number, y: number, r: number, n: number, w: number, root = false) =>
+      ({ id, t: 'topic' as const, l, s: '概要', tp: [], x, y, r, n, w, ...(root ? { root: true as const } : {}) });
+    return {
+      nodes: [
+        node('wiki/topics/agent', 'Agent', 0, 0, 60, 21, 9999, true),
+        node('wiki/topics/context', 'Context', 0, -1000, 44, 8, 9008),
+        node('wiki/topics/memory', 'Memory', 1000, 0, 44, 7, 9007),
+        node('wiki/topics/rsi', 'RSI', 0, 1000, 44, 7, 9007),
+        node('wiki/topics/continual-learning', 'Continual Learning', -1000, 0, 44, 4, 9004),
+      ],
+      edges: [],
+      al: {},
+      ring: 1000,
+    };
+  };
+
+  test.each([
+    [375, 667],
+    [390, 844],
+    [844, 390],
+  ])('%i×%i: all five root/topic labels are drawn, none overlap, all inside the viewport below the bar', (w, h) => {
+    const g = realShaped();
+    const cam = initialCamera({ w, h, top: TOP }, 44, [0, 0], g.ring);
+    const r = createRenderer(fakeCanvas(LATIN_WIDTH), g);
+    r.resize(w, h, 1);
+    for (const [time, reducedMotion] of [[0, true], [1234, false], [5678, false]] as const) {
+      r.draw(cam, { visible: new Set(g.nodes.map((x) => x.id)), reducedMotion, time, reserved: [{ x0: 0, y0: 0, x1: w, y1: TOP }] });
+      const boxes = r.labelBoxes();
+      expect(boxes.map((b) => b.id).sort()).toEqual(g.nodes.map((x) => x.id).sort());
+      for (let p = 0; p < boxes.length; p++) {
+        const b = boxes[p];
+        expect(b.x0, b.id).toBeGreaterThanOrEqual(0);
+        expect(b.x1, b.id).toBeLessThanOrEqual(w);
+        expect(b.y0, b.id).toBeGreaterThanOrEqual(TOP);
+        expect(b.y1, b.id).toBeLessThanOrEqual(h);
+        for (let q = p + 1; q < boxes.length; q++) expect(overlap(b, boxes[q]), `${b.id} vs ${boxes[q].id}`).toBe(false);
+      }
     }
   });
 });
