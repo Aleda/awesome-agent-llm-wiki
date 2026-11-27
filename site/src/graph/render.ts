@@ -306,27 +306,40 @@ const SPEC = { x: -0.36, y: -0.44, rx: 0.3, ry: 0.17, rot: -0.65, alpha: 0.75 } 
 const SPEC_COS = Math.cos(SPEC.rot);
 const SPEC_SIN = Math.sin(SPEC.rot);
 
-/** Glow sprite size in px and the fraction of its half-width where the droplet rim sits. */
+/** Glow sprite width in px and the fraction of its half-width where the droplet rim sits. */
 const GLOW_PX = 128;
 export const GLOW_RIM = 0.62;
+/** The glow's lower half is stretched down by this factor (light pooling under the drop); the sprite is GLOW_PX × GLOW_PX·(1 + GLOW_POOL)/2 px. */
+const GLOW_POOL = 1.125;
+/** A concept's contact glow ramps linearly from 0 at this screen radius to full at the next (final fix F4: no glow pop mid-zoom). */
+const GLOW_FADE_R0 = 8;
+const GLOW_FADE_R1 = 12;
 
 /**
  * Soft contact glow in `rgb` at peak alpha `a`, rendered once per theme.
- * Clear under the body (so the glass stays see-through), peaking just
- * outside the rim, then a smooth Gaussian-like falloff. The renderer draws it nudged
- * down and a little flattened, like light pooling under a drop. Replaces a
- * per-draw `shadowBlur`, which is the costliest canvas op at high DPR.
+ * Clear under the body at every angle (alpha 0 out to the rim, final fix
+ * F3), peaking just outside the rim (past the outline wobble), then a
+ * smooth Gaussian-like falloff. The upper half is round and centred on
+ * the droplet; only the lower half is stretched down by GLOW_POOL, like
+ * light pooling under a drop, which only widens the clear zone below.
+ * Replaces a per-draw `shadowBlur`, which is the costliest canvas op at
+ * high DPR.
  */
 function glowSprite(rgb: RGB, a: number): CanvasImageSource | null {
-  const o = offscreen(GLOW_PX, GLOW_PX);
+  const h = GLOW_PX / 2;
+  const o = offscreen(GLOW_PX, Math.round(h * (1 + GLOW_POOL)));
   if (!o) return null;
   const [cv, cx] = o;
-  const h = GLOW_PX / 2;
   const gr = cx.createRadialGradient(h, h, 0, h, h, h);
-  const stops: [number, number][] = [[0, 0], [0.5, 0], [GLOW_RIM, 0.9], [0.72, 0.55], [0.82, 0.25], [0.91, 0.08], [1, 0]];
+  const stops: [number, number][] = [[0, 0], [GLOW_RIM, 0], [0.7, 0.9], [0.78, 0.55], [0.86, 0.25], [0.93, 0.08], [1, 0]];
   for (const [o2, f] of stops) gr.addColorStop(o2, rgba(rgb, a * f));
   cx.fillStyle = gr;
-  cx.fillRect(0, 0, GLOW_PX, GLOW_PX);
+  cx.setTransform(1, 0, 0, 1, 0, 0);
+  cx.fillRect(0, 0, GLOW_PX, h);
+  // Lower half: the same gradient, scaled down about the centre row (continuous at the seam).
+  cx.setTransform(1, 0, 0, GLOW_POOL, 0, h * (1 - GLOW_POOL));
+  cx.fillRect(0, h, GLOW_PX, h);
+  cx.setTransform(1, 0, 0, 1, 0, 0);
   return cv;
 }
 
@@ -911,12 +924,14 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     }
     const k = kind[i];
     c.globalAlpha = alpha;
-    // Contact glow: the pre-rendered sprite, its rim ring matched to the droplet rim, nudged down and a little flattened like light pooling under a drop. Always on (polish G2: no glow pop when a wheel stops).
-    if (tn.halo && (emphasis || k <= KIND_TOPIC || (k === KIND_CONCEPT && R >= 10))) {
+    // Contact glow: the pre-rendered sprite, centred on the droplet with its rim ring at the droplet rim (its lower half pools downward, see glowSprite). Always on (polish G2: no glow pop when a wheel stops); a concept's glow fades in from R = 8 px to 12 px (final fix F4).
+    const glowA = emphasis || k <= KIND_TOPIC ? 1 : k === KIND_CONCEPT ? Math.min(1, (R - GLOW_FADE_R0) / (GLOW_FADE_R1 - GLOW_FADE_R0)) : 0;
+    if (tn.halo && glowA > 0) {
       const ext = (R / GLOW_RIM) * (emphasis ? 1.12 : 1);
-      const dy = k <= KIND_TOPIC ? 4 : 2;
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
-      c.drawImage(tn.halo, sx - ext, sy - 0.92 * ext + dy, 2 * ext, 1.84 * ext);
+      c.globalAlpha = alpha * glowA;
+      c.drawImage(tn.halo, sx - ext, sy - ext, 2 * ext, ext * (1 + GLOW_POOL));
+      c.globalAlpha = alpha;
     }
     // Body, rim and highlights share the droplet transform: unit space, with the breathing squash.
     const s = breath(clock, seed[i], reduced);

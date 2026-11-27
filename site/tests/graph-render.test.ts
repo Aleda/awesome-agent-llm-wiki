@@ -328,7 +328,8 @@ function recordingCanvas(): { canvas: HTMLCanvasElement; calls: Call[] } {
         calls.push(call);
         if (prop === 'createRadialGradient' || prop === 'createLinearGradient') {
           const stops: string[] = [];
-          call.ret = { stops, addColorStop: (_o: number, c: string) => stops.push(c) };
+          const offsets: number[] = [];
+          call.ret = { stops, offsets, addColorStop: (o: number, c: string) => { offsets.push(o); stops.push(c); } };
           return call.ret;
         }
         if (prop === 'measureText') return { width: String(args[0]).length * 7 };
@@ -578,6 +579,108 @@ describe('renderer', () => {
       calls.length = 0;
       r.draw(cam, stateOf());
       expect(gradientCalls(calls)).toBe(0);
+    });
+  });
+
+  /**
+   * Alpha of a recorded sprite at sprite px (u, v): replays its fillRect
+   * calls (each under the last setTransform, filled with a concentric radial
+   * gradient) with source-over compositing, interpolating the stops.
+   */
+  function spriteAlphaAt(calls: Call[], u: number, v: number): number {
+    let T = [1, 0, 0, 1, 0, 0];
+    let out = 0;
+    for (const c of calls) {
+      if (c.m === 'setTransform') T = (c.args as number[]).slice(0, 6);
+      if (c.m !== 'fillRect') continue;
+      const [a, b, cc, d, e, f] = T;
+      const det = a * d - b * cc;
+      const lx = (d * (u - e) - cc * (v - f)) / det;
+      const ly = (-b * (u - e) + a * (v - f)) / det;
+      const [rx, ry, rw, rh] = c.args as number[];
+      if (lx < rx || lx > rx + rw || ly < ry || ly > ry + rh) continue;
+      const grad = c.fillStyle as { stops: string[]; offsets: number[] };
+      const gc = calls.find((x) => x.ret === grad)!;
+      const [gx, gy, , , , r1] = gc.args as number[];
+      const q = Math.hypot(lx - gx, ly - gy) / r1;
+      const al = grad.stops.map(alphaOf);
+      const os = grad.offsets;
+      let s = al[al.length - 1];
+      for (let j = 1; j < os.length; j++) {
+        if (q <= os[j]) {
+          s = al[j - 1] + ((al[j] - al[j - 1]) * (q - os[j - 1])) / (os[j] - os[j - 1] || 1);
+          break;
+        }
+      }
+      out = s + out * (1 - s);
+    }
+    return out;
+  }
+
+  test('contact glow is clear inside the body at every angle: root, topic and concept (final fix F3)', () => {
+    withSprites((sprites) => {
+      for (const n of [g.nodes.find((x) => x.root)!, g.nodes.find((x) => x.t === 'topic' && !x.root)!, g.nodes.find((x) => x.t === 'concept')!]) {
+        const { canvas, calls } = recordingCanvas();
+        const r = createRenderer(canvas, g);
+        r.resize(1000, 1000, 1);
+        r.draw(fitNode(n, { w: 1000, h: 1000 }, 1), stateOf({ visible: new Set([n.id]), reducedMotion: true }));
+        const f = calls.findIndex((c) => c.m === 'fill');
+        const glow = calls.slice(0, f).find((c) => c.m === 'drawImage')!;
+        expect(glow, `${n.id} has a glow`).toBeDefined();
+        const body = calls.slice(0, f).filter((c) => c.m === 'setTransform').at(-1)!.args as number[];
+        const [R, , , , sx, sy] = body;
+        expect(R).toBeGreaterThanOrEqual(12);
+        const sprite = sprites.find((s) => s.canvas === glow.args[0])!;
+        const [, dx, dy, dw, dh] = glow.args as number[];
+        let worst = 0;
+        for (let ri = 0; ri <= 20; ri++) {
+          for (let ti = 0; ti < 72; ti++) {
+            const rr = (R * ri) / 20;
+            const th = (Math.PI * 2 * ti) / 72;
+            const px = sx + rr * Math.cos(th);
+            const py = sy + rr * Math.sin(th);
+            const u = ((px - dx) / dw) * sprite.canvas.width;
+            const v = ((py - dy) / dh) * sprite.canvas.height;
+            worst = Math.max(worst, spriteAlphaAt(sprite.calls, u, v));
+          }
+        }
+        expect(worst, `${n.id} R=${R.toFixed(1)}: max glow alpha inside the body`).toBeLessThanOrEqual(0.02);
+        // The glow is still there just outside the rim, all the way round.
+        for (let ti = 0; ti < 8; ti++) {
+          const th = (Math.PI * 2 * ti) / 8;
+          let peak = 0;
+          for (let rr = R; rr <= 1.6 * R; rr += R / 40) {
+            const u = ((sx + rr * Math.cos(th) - dx) / dw) * sprite.canvas.width;
+            const v = ((sy + rr * Math.sin(th) - dy) / dh) * sprite.canvas.height;
+            peak = Math.max(peak, spriteAlphaAt(sprite.calls, u, v));
+          }
+          expect(peak, `${n.id} glow outside the rim at ${ti * 45}°`).toBeGreaterThan(0.2);
+        }
+      }
+    });
+  });
+
+  test('concept glow fades in from R = 8 px (off) to R = 12 px (full) (final fix F4)', () => {
+    withSprites(() => {
+      const n = g.nodes.find((x) => x.t === 'concept')!;
+      const view = { w: 1000, h: 1000 };
+      const ratio = (R: number): number => {
+        const k = R / n.r;
+        const { canvas, calls } = recordingCanvas();
+        const r = createRenderer(canvas, g);
+        r.resize(view.w, view.h, 1);
+        r.draw({ x: n.x - view.w / (2 * k), y: n.y - view.h / (2 * k), k }, stateOf({ visible: new Set([n.id]), reducedMotion: true }));
+        const f = calls.findIndex((c) => c.m === 'fill');
+        expect(f).toBeGreaterThanOrEqual(0);
+        const glow = calls.slice(0, f).filter((c) => c.m === 'drawImage');
+        if (glow.length === 0) return 0;
+        return glow[0].alpha / calls[f].alpha;
+      };
+      expect(ratio(8)).toBe(0);
+      expect(ratio(10)).toBeCloseTo(0.5, 6);
+      expect(ratio(12)).toBeCloseTo(1, 6);
+      expect(ratio(16)).toBeCloseTo(1, 6);
+      expect(ratio(9)).toBeCloseTo(0.25, 6);
     });
   });
 
