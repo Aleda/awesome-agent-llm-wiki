@@ -37,6 +37,12 @@ export default defineConfig({
   site: 'https://aleda.github.io',
   base: '/awesome-agent-llm-wiki',
   redirects: loadRedirects(),
+  // SPIKE (graph-3d): keep three's WebGPU renderer out of the bundle (see src/graph/webgpu-stub.ts).
+  vite: {
+    resolve: {
+      alias: [{ find: /^three\/webgpu$/, replacement: new URL('./src/graph/webgpu-stub.ts', import.meta.url).pathname }],
+    },
+  },
   markdown: {
     processor: unified({
       remarkPlugins: [[remarkWiki, { indexPath: INDEX_PATH, anchorsDir: 'public/data/anchors' }]],

@@ -21,7 +21,7 @@ const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
 ---
 
 <div id="graph-app" class="graph-app" data-level="0" data-focus="">
-  <canvas class="graph-canvas" aria-label="知识图谱：Agent 居中，主题环绕。滚轮或双指缩放，拖动平移，+ 和 - 缩放，0 回到全局。" role="img"></canvas>
+  <div class="graph-canvas" aria-label="三维知识图谱：Agent 居中，主题环绕。拖动旋转，滚轮或双指缩放，右键拖动平移。" role="img"></div>
 
   <header class="graph-bar">
     <a class="graph-brand" href={toRoute('index')}>
@@ -131,11 +131,12 @@ const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
     </section>
   </aside>
 
-  <p class="graph-hint" aria-hidden="true">滚轮缩放 · 拖动平移 · 点击主题或概念飞入</p>
+  <p class="graph-hint" aria-hidden="true">拖动旋转 · 滚轮缩放 · 右键平移 · 点击节点飞入</p>
 </div>
 
 <script>
-  import '../graph/main';
+  // SPIKE: lazy-load the 3D bundle (three.js + 3d-force-graph) so the shell paints first.
+  void import('../graph/main3d');
 </script>
 
 <style is:global>
@@ -783,6 +784,96 @@ const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
   @media (prefers-reduced-motion: reduce) {
     .graph-panel,
     .graph-panel[data-open] {
+      transition: none;
+    }
+  }
+
+  /* ---- SPIKE: 3D labels (CSS2DRenderer overlay) */
+  /* own stacking context, so the CSS2D label layer stays under the top bar and the panel */
+  .graph-canvas {
+    z-index: 0;
+    isolation: isolate;
+  }
+  .graph-canvas canvas {
+    display: block;
+    outline: none;
+  }
+  .g3-label {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-top: 6px;
+    padding: 2px 8px 3px;
+    border-radius: 8px;
+    font-family: var(--g-font);
+    color: var(--c-ink);
+    white-space: nowrap;
+    pointer-events: none;
+    user-select: none;
+    background: color-mix(in srgb, var(--g-bg) 62%, transparent);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    transition: opacity 0.25s ease;
+  }
+  .g3-label__name {
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.3;
+  }
+  .g3-label__sub {
+    font-size: 11px;
+    line-height: 1.25;
+    color: var(--c-muted);
+  }
+  .g3-label--root .g3-label__name {
+    font-size: 17px;
+    font-weight: 650;
+    letter-spacing: 0.01em;
+  }
+  .g3-label--topic .g3-label__name {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .g3-label--concept .g3-label__name {
+    color: color-mix(in srgb, var(--c-concept) 70%, var(--c-ink));
+  }
+  .g3-label--source {
+    padding: 1px 6px 2px;
+  }
+  .g3-label--source .g3-label__name {
+    font-size: 11px;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .g3-label.is-hidden {
+    opacity: 0;
+  }
+  .g3-label.is-dim {
+    opacity: 0.22;
+  }
+  .g3-label.is-hidden.is-dim {
+    opacity: 0;
+  }
+  .g3-label.is-filtered {
+    display: none;
+  }
+  .g3-label.is-hi .g3-label__name {
+    font-weight: 650;
+  }
+  @media (max-width: 639.98px) {
+    .g3-label--root .g3-label__name {
+      font-size: 15px;
+    }
+    .g3-label--topic .g3-label__name {
+      font-size: 12px;
+    }
+    .g3-label__sub {
+      font-size: 10px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .g3-label {
       transition: none;
     }
   }

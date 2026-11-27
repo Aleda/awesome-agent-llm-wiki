@@ -18,3 +18,4 @@ __pycache__/
 
 # scratch workspace for planning/task tracking, not part of the wiki
 .superpowers/
+site/dist-3d/
