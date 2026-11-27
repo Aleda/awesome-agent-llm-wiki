@@ -13,8 +13,8 @@ import type { GraphData } from '../src/graph/build';
 import { REL } from '../src/lib/schema';
 import { REL_LABEL } from '../src/lib/labels';
 import { flyTo, fitNode, screenToWorld, worldToScreen, zoomAt, K_MIN, K_MAX } from '../src/graph/camera';
-import { BAND, CARD_H, CARD_W, L1_AT, L2_AT, LEVEL_SCALE, levelOf, lodAlpha } from '../src/graph/lod';
-import { dropletPoints, drift } from '../src/graph/droplet';
+import { BAND, CARD_H, CARD_W, L1_AT, L2_AT, LEVEL_SCALE, levelOf, lodAlpha, screenRadius } from '../src/graph/lod';
+import { breath, dropletPoints, drift, DROPLET_INSET } from '../src/graph/droplet';
 import { buildQuadtree, createLoop, createRenderer, visibleIds, type ViewState } from '../src/graph/render';
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -76,10 +76,10 @@ describe('brief pinned tests', () => {
   test('L2 shows cards instead of dots', () => expect(lodAlpha(3)).toMatchObject({sourceCard:1, sourceDot:0}));
   test('crossfade midpoint at threshold', () => expect(lodAlpha(L1_AT).conceptLabel).toBeCloseTo(0.5));
   test('alphas are monotonic in k', () => { let prev = 0; for (let k = 0.1; k < 3; k += 0.05) { const a = lodAlpha(k).sourceCard; expect(a).toBeGreaterThanOrEqual(prev); prev = a; } });
-  test('droplet wobble within 6% of r', () => { for (const [x,y] of dropletPoints(20, 1.7, 3, false)) expect(Math.abs(Math.hypot(x,y) - 20)).toBeLessThanOrEqual(1.2); });
+  test('droplet wobble within 10% of r', () => { for (const [x,y] of dropletPoints(20, 1.7, 3, false)) expect(Math.abs(Math.hypot(x,y) - 20)).toBeLessThanOrEqual(2); });
   test('reduced motion is a still circle', () => {
     expect(dropletPoints(20, 0, 3, true)).toEqual(dropletPoints(20, 9, 3, true)); expect(drift(5, 3, true)).toEqual([0,0]); });
-  test('drift amplitude ≤ 2px', () => { for (let t = 0; t < 10; t += 0.3) expect(Math.hypot(...drift(t, 7, false))).toBeLessThanOrEqual(2); });
+  test('drift amplitude ≤ 3px per axis', () => { for (let t = 0; t < 10; t += 0.3) for (const d of drift(t, 7, false)) expect(Math.abs(d)).toBeLessThanOrEqual(3); });
   test('culling returns only nodes in rect', () => expect(visibleIds(qtOf(g), {x0:-100,y0:-100,x1:100,y1:100})).toEqual(new Set(['wiki/topics/agent'])));
   test('loop stops when tab hidden', () => { installRaf(); const step = vi.fn(); const loop = createLoop(step, document); loop.start();
     setHidden(true); runFrames(3); const n = step.mock.calls.length; runFrames(3); expect(step.mock.calls.length).toBe(n); loop.stop(); });
@@ -181,9 +181,55 @@ describe('droplet', () => {
       for (let t = 0; t < 20; t += 0.37) {
         const pts = dropletPoints(20, t, seed, false);
         expect(pts).toHaveLength(8);
-        for (const [x, y] of pts) expect(Math.abs(Math.hypot(x, y) - 20)).toBeLessThanOrEqual(1.2);
+        for (const [x, y] of pts) expect(Math.abs(Math.hypot(x, y) - 20)).toBeLessThanOrEqual(2);
       }
     }
+  });
+
+  test('wobble is visible: peak radial deformation reaches 0.07·r for most seeds', () => {
+    let visible = 0;
+    for (let seed = 0; seed < 50; seed++) {
+      let peak = 0;
+      for (let t = 0; t < 20; t += 0.13) for (const [x, y] of dropletPoints(20, t, seed, false)) peak = Math.max(peak, Math.abs(Math.hypot(x, y) - 20));
+      if (peak >= 0.07 * 20) visible++;
+    }
+    expect(visible).toBeGreaterThanOrEqual(45);
+  });
+
+  test('wobble is calm: no control point moves faster than 0.2·r per second', () => {
+    for (let seed = 0; seed < 20; seed++) {
+      for (let t = 0; t < 12; t += 0.25) {
+        const a = dropletPoints(20, t, seed, false);
+        const b = dropletPoints(20, t + 0.05, seed, false);
+        for (let i = 0; i < 8; i++) expect(Math.hypot(b[i][0] - a[i][0], b[i][1] - a[i][1]) / 0.05).toBeLessThanOrEqual(0.2 * 20);
+      }
+    }
+  });
+
+  test('breathing squash stays within 3%, moves, and is 1 under reduced motion', () => {
+    const seen = new Set<number>();
+    for (let seed = 0; seed < 30; seed++) {
+      for (let t = 0; t < 20; t += 0.3) {
+        const s = breath(t, seed, false);
+        expect(Math.abs(s - 1)).toBeLessThanOrEqual(0.03);
+        seen.add(Math.round(s * 1000));
+      }
+      expect(breath(seed * 1.3, seed, true)).toBe(1);
+    }
+    expect(seen.size).toBeGreaterThan(10);
+  });
+
+  test('DROPLET_INSET covers the worst inward dent (wobble + squash), so trimmed edges never leave a gap', () => {
+    let worst = 0;
+    for (let seed = 0; seed < 50; seed++) {
+      for (let t = 0; t < 20; t += 0.37) {
+        const s = breath(t, seed, false);
+        const sx = 2 - s;
+        for (const [x, y] of dropletPoints(1, t, seed, false)) worst = Math.max(worst, 1 - Math.hypot(x * sx, y * s));
+      }
+    }
+    expect(DROPLET_INSET).toBeGreaterThanOrEqual(worst);
+    expect(DROPLET_INSET).toBeLessThan(0.2);
   });
 
   test('droplet actually wobbles over time when motion is allowed', () => {
@@ -196,16 +242,19 @@ describe('droplet', () => {
 
   test('drift bound holds over long time and many seeds, and moves', () => {
     for (let seed = 0; seed < 50; seed++) {
-      for (let t = 0; t < 60; t += 0.7) expect(Math.hypot(...drift(t, seed, false))).toBeLessThanOrEqual(2);
+      for (let t = 0; t < 60; t += 0.7) expect(Math.hypot(...drift(t, seed, false))).toBeLessThanOrEqual(3 * Math.SQRT2);
     }
+    let peak = 0;
+    for (let t = 0; t < 60; t += 0.1) peak = Math.max(peak, Math.abs(drift(t, 7, false)[0]));
+    expect(peak).toBeGreaterThan(2.5);
     expect(drift(0, 7, false)).not.toEqual(drift(3, 7, false));
   });
 
-  test('drift is slow: moves less than 0.25 px per 100 ms', () => {
+  test('drift is slow: moves less than 0.35 px per 100 ms', () => {
     for (let t = 0; t < 12; t += 0.5) {
       const [x0, y0] = drift(t, 11, false);
       const [x1, y1] = drift(t + 0.1, 11, false);
-      expect(Math.hypot(x1 - x0, y1 - y0)).toBeLessThan(0.25);
+      expect(Math.hypot(x1 - x0, y1 - y0)).toBeLessThan(0.35);
     }
   });
 });
@@ -265,7 +314,7 @@ describe('loop', () => {
 // --- Renderer smoke tests against a recording 2D context. The recorder
 // keeps every method call plus the fillStyle/globalAlpha in effect at
 // each fill/fillText, which is enough to assert what got drawn.
-interface Call { m: string; args: unknown[]; fillStyle: unknown; strokeStyle: unknown; alpha: number }
+interface Call { m: string; args: unknown[]; fillStyle: unknown; strokeStyle: unknown; alpha: number; ret?: unknown }
 function recordingCanvas(): { canvas: HTMLCanvasElement; calls: Call[] } {
   const calls: Call[] = [];
   const state: Record<string | symbol, unknown> = { globalAlpha: 1, fillStyle: '#000', strokeStyle: '#000' };
@@ -273,10 +322,12 @@ function recordingCanvas(): { canvas: HTMLCanvasElement; calls: Call[] } {
     get(target, prop) {
       if (prop in target) return target[prop];
       return (...args: unknown[]) => {
-        calls.push({ m: String(prop), args, fillStyle: target.fillStyle, strokeStyle: target.strokeStyle, alpha: target.globalAlpha as number });
+        const call: Call = { m: String(prop), args, fillStyle: target.fillStyle, strokeStyle: target.strokeStyle, alpha: target.globalAlpha as number };
+        calls.push(call);
         if (prop === 'createRadialGradient' || prop === 'createLinearGradient') {
           const stops: string[] = [];
-          return { stops, addColorStop: (_o: number, c: string) => stops.push(c) };
+          call.ret = { stops, addColorStop: (_o: number, c: string) => stops.push(c) };
+          return call.ret;
         }
         if (prop === 'measureText') return { width: String(args[0]).length * 7 };
         return undefined;
@@ -437,7 +488,7 @@ describe('renderer', () => {
     expect(calls.some((c) => c.m === 'setLineDash')).toBe(true);
   });
 
-  test('no per-draw shadowBlur on the main canvas; glow comes from sprites and is skipped while moving', () => {
+  test('no per-draw shadowBlur on the main canvas; glow comes from sprites and is skipped while moving (glass highlights stay)', () => {
     // Give the renderer working offscreen canvases so it builds glow sprites.
     const realCreate = document.createElement.bind(document);
     const spy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string) =>
@@ -449,14 +500,133 @@ describe('renderer', () => {
       const cam = fitNode(g.nodes[0], { w: 1000, h: 1000 }, 1);
       r.draw(cam, stateOf());
       expect(calls.some((c) => c.m === 'set:shadowBlur' && Number(c.args[0]) > 0)).toBe(false);
-      const still = calls.filter((c) => c.m === 'drawImage').length;
-      expect(still).toBeGreaterThan(0);
+      const still = calls.filter((c) => c.m === 'drawImage');
+      expect(still.length).toBeGreaterThan(0);
       calls.length = 0;
       r.draw(cam, stateOf({ moving: true }));
-      expect(calls.filter((c) => c.m === 'drawImage').length).toBe(0);
+      // While moving only the one shared glass-highlight sprite is drawn; every per-tone glow is skipped.
+      const moving = calls.filter((c) => c.m === 'drawImage');
+      expect(calls.some((c) => c.m === 'set:shadowBlur' && Number(c.args[0]) > 0)).toBe(false);
+      expect(moving.length).toBeLessThan(still.length);
+      expect(new Set(moving.map((c) => c.args[0])).size).toBeLessThanOrEqual(1);
     } finally {
       spy.mockRestore();
     }
+  });
+
+  /** Run `fn` with offscreen canvases that record into `sprites` (one call list per canvas created), so sprites get built. */
+  function withSprites<T>(fn: (sprites: { canvas: HTMLCanvasElement; calls: Call[] }[]) => T): T {
+    const realCreate = document.createElement.bind(document);
+    const sprites: { canvas: HTMLCanvasElement; calls: Call[] }[] = [];
+    const spy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
+      if (tag !== 'canvas') return realCreate(tag);
+      const rc = recordingCanvas();
+      sprites.push(rc);
+      return rc.canvas;
+    }) as typeof document.createElement);
+    try {
+      return fn(sprites);
+    } finally {
+      spy.mockRestore();
+    }
+  }
+  const gradientCalls = (calls: Call[]) => calls.filter((c) => c.m === 'createRadialGradient' || c.m === 'createLinearGradient').length;
+  const alphaOf = (c: string): number => Number(/rgba\([^)]*,\s*([\d.]+)\)/.exec(c)?.[1] ?? NaN);
+
+  test('a droplet costs at most 4 drawImage and 1 path fill; draw builds no droplet gradients', () => {
+    withSprites(() => {
+      const root = g.nodes.find((n) => n.root)!;
+      const { canvas, calls } = recordingCanvas();
+      const r = createRenderer(canvas, g);
+      r.resize(1000, 1000, 2);
+      const cam = fitNode(root, { w: 1000, h: 1000 }, 1);
+      calls.length = 0;
+      r.draw(cam, stateOf({ visible: new Set([root.id]) }));
+      expect(calls.filter((c) => c.m === 'fill')).toHaveLength(1);
+      const images = calls.filter((c) => c.m === 'drawImage').length;
+      expect(images).toBeGreaterThanOrEqual(2); // contact glow + glass highlights
+      expect(images).toBeLessThanOrEqual(4);
+      // The only per-frame gradient is the background pool, whatever the node count.
+      expect(gradientCalls(calls)).toBeLessThanOrEqual(1);
+      calls.length = 0;
+      r.draw(cam, stateOf());
+      expect(gradientCalls(calls)).toBeLessThanOrEqual(1);
+    });
+  });
+
+  test('droplet body is clear glass: centre alpha 0.12–0.22, edge alpha 0.45–0.6', () => {
+    const root = g.nodes.find((n) => n.root)!;
+    const { canvas, calls } = recordingCanvas();
+    const r = createRenderer(canvas, g);
+    r.resize(1000, 1000, 1);
+    r.draw(fitNode(root, { w: 1000, h: 1000 }, 1), stateOf({ visible: new Set([root.id]) }));
+    const body = calls.find((c) => c.m === 'fill')!.fillStyle as { stops: string[] };
+    const a = body.stops.map(alphaOf);
+    expect(a[0]).toBeGreaterThanOrEqual(0.12);
+    expect(a[0]).toBeLessThanOrEqual(0.22);
+    expect(a[a.length - 1]).toBeGreaterThanOrEqual(0.45);
+    expect(a[a.length - 1]).toBeLessThanOrEqual(0.6);
+  });
+
+  test('droplet rim is a thin 1–1.5 px screen ring drawn right after the body', () => {
+    const root = g.nodes.find((n) => n.root)!;
+    const { canvas, calls } = recordingCanvas();
+    const r = createRenderer(canvas, g);
+    r.resize(1000, 1000, 1);
+    const cam = fitNode(root, { w: 1000, h: 1000 }, 1);
+    r.draw(cam, stateOf({ visible: new Set([root.id]) }));
+    const R = screenRadius(root, cam.k);
+    const f = calls.findIndex((c) => c.m === 'fill');
+    const width = calls.slice(f).find((c) => c.m === 'set:lineWidth')!;
+    expect(Number(width.args[0]) * R).toBeGreaterThanOrEqual(1);
+    expect(Number(width.args[0]) * R).toBeLessThanOrEqual(1.5);
+    expect(calls.slice(f).some((c) => c.m === 'stroke')).toBe(true);
+  });
+
+  test('light and dark build the droplet layers with identical alpha rules', () => {
+    const el = document.documentElement;
+    const alphas = (): number[] =>
+      withSprites((sprites) => {
+        const { canvas, calls } = recordingCanvas();
+        createRenderer(canvas, g);
+        // Every gradient built for the theme (main canvas: body and rim; sprites: glow and glass), in creation order.
+        const grads = [calls, ...sprites.map((s) => s.calls)].flat().filter((c) => c.m === 'createRadialGradient' || c.m === 'createLinearGradient');
+        expect(grads.length).toBeGreaterThan(0);
+        // Gradient stop colours reduced to their alpha.
+        return grads.flatMap((c) => (c.ret as { stops: string[] }).stops).map(alphaOf);
+      });
+    el.dataset.theme = 'light';
+    const light = alphas();
+    el.dataset.theme = 'dark';
+    el.style.setProperty('--c-topic', '#a5b4fc');
+    try {
+      const dark = alphas();
+      expect(light.length).toBeGreaterThan(0);
+      expect(dark).toEqual(light);
+    } finally {
+      delete el.dataset.theme;
+      el.style.removeProperty('--c-topic');
+    }
+  });
+
+  test('refreshTheme rebuilds every droplet sprite', () => {
+    withSprites((sprites) => {
+      const { canvas, calls } = recordingCanvas();
+      const r = createRenderer(canvas, g);
+      r.resize(1000, 1000, 2);
+      const cam = fitNode(g.nodes[0], { w: 1000, h: 1000 }, 1);
+      r.draw(cam, stateOf());
+      const before = new Set(calls.filter((c) => c.m === 'drawImage').map((c) => c.args[0]));
+      expect(before.size).toBeGreaterThan(0);
+      const built = sprites.length;
+      r.refreshTheme();
+      expect(sprites.length).toBeGreaterThan(built);
+      calls.length = 0;
+      r.draw(cam, stateOf());
+      const after = calls.filter((c) => c.m === 'drawImage').map((c) => c.args[0]);
+      expect(after.length).toBeGreaterThan(0);
+      for (const img of after) expect(before.has(img)).toBe(false);
+    });
   });
 
   test('ctx.font is only assigned when it changes', () => {

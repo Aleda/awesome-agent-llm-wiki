@@ -22,7 +22,8 @@ import { chromium, type Page } from '@playwright/test';
 import { buildGraph } from '../src/graph/build';
 import { synthIndex } from '../tests/helpers/synth';
 
-const ORIGIN = 'http://localhost:4321';
+/** Override with PERF_ORIGIN to measure a copy served on another port. */
+const ORIGIN = process.env.PERF_ORIGIN ?? 'http://localhost:4321';
 const HOME = `${ORIGIN}/awesome-agent-llm-wiki/`;
 const W = 1440;
 const H = 900;

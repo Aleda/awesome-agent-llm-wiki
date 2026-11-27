@@ -12,12 +12,14 @@
  *     into one path per (colour, gate) bucket. Drawn if at least one end
  *     is on screen. Source edges fade in with L1; `by` edges only when
  *     `showEntities`. Edges touching the hovered node are drawn on top.
- *  3. Droplets: translucent radial-gradient bodies (glassy centre, denser
- *     rim), a soft glow in the type colour (a sprite pre-rendered per theme,
- *     skipped while `moving`), a specular highlight and a
- *     faint caustic crescent. Gradients live in unit space and are built
- *     once per theme; each droplet is placed with `setTransform`, so no
- *     per-node gradient is allocated.
+ *  3. Droplets (clear glass, polish G1): a soft contact glow in the type
+ *     colour (sprite, skipped while `moving`), a mostly transparent body
+ *     (radial gradient, alpha 0.13 centre → 0.5 edge, so edges and the
+ *     background show through), a thin bright rim stroke, and one shared
+ *     glass sprite with the specular highlights and the bottom caustic.
+ *     Every gradient and sprite is built once per theme in `readTheme`
+ *     (unit space; each droplet is placed with `setTransform`), so a
+ *     frame allocates no droplet gradient and sets no shadowBlur.
  *  4. Screen-space labels with a halo, L2 source cards, hover relation
  *     labels and the focus ring.
  *
@@ -30,7 +32,7 @@ import type { PageType } from '../lib/schema';
 import { REL_LABEL, TYPE_LABEL } from '../lib/labels';
 import type { Camera } from './camera';
 import { CARD_H, CARD_W, isRootNode, lodAlpha, screenRadius } from './lod';
-import { DROPLET_POINTS, dropletInto, driftInto } from './droplet';
+import { breath, DROPLET_INSET, DROPLET_POINTS, dropletInto, driftInto } from './droplet';
 
 export interface ViewState {
   hover?: PageId;
@@ -182,10 +184,13 @@ const mix = (c: RGB, d: RGB, f: number): RGB => [0, 1, 2].map((i) => Math.round(
 interface Tone {
   rgb: RGB;
   solid: string;
+  /** Emphasis stroke for cards and hover relation labels. */
   rim: string;
-  glow: string;
+  /** Droplet rim: a thin bright ring, the type colour lifted toward white. */
+  edge: string;
+  /** Unit-space clear-glass body gradient, or null without a 2D context. */
   body: CanvasGradient | null;
-  /** Pre-rendered soft glow (see `glowSprite`), or null without a 2D context. */
+  /** Pre-rendered soft contact glow (see `glowSprite`), or null without a 2D context. */
   halo: CanvasImageSource | null;
 }
 
@@ -208,8 +213,8 @@ interface Theme {
   cardBg: string;
   cardBorder: string;
   cardShadow: string;
-  specular: CanvasGradient | null;
-  caustic: string;
+  /** Shared white glass highlights (see `glassSprite`), or null without a 2D context. */
+  glass: CanvasImageSource | null;
   fonts: Fonts;
 }
 
@@ -237,15 +242,35 @@ function offscreen(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCon
   }
 }
 
+// ------------------------------------------------------------------ droplet look (polish G1)
+// One place for every droplet gradient and sprite. All alphas are the same
+// in light and dark; only the colours (theme tokens) differ.
+
+/** Body alpha at the centre and at the edge: clear glass that still shows its outline. */
+const BODY_ALPHA = [0.13, 0.15, 0.25, 0.5] as const;
+const BODY_STOPS = [0, 0.55, 0.82, 1] as const;
+/**
+ * Rim stroke: alpha 0.9, 1.25 screen px, in the type colour lifted toward
+ * white. The lift is a colour choice per theme (0.45 dark: a bright
+ * fresnel ring on a dark ground; 0.3 light: white would vanish on a light
+ * ground, so the ring stays near the type colour). Alphas are shared.
+ */
+const EDGE_LIFT = { light: 0.3, dark: 0.45 } as const;
+const EDGE_ALPHA_RIM = 0.9;
+const EDGE_PX = 1.25;
+/** Peak alpha of the contact glow, both themes. */
+const GLOW_ALPHA = 0.4;
+
 /** Glow sprite size in px and the fraction of its half-width where the droplet rim sits. */
 const GLOW_PX = 128;
 export const GLOW_RIM = 0.62;
 
 /**
- * Soft glow in `rgb` at peak alpha `a`, rendered once per theme: flat
- * under the droplet, then a smooth Gaussian-like falloff outside the rim.
- * Replaces a per-draw `shadowBlur`, which is the costliest canvas op at
- * high DPR.
+ * Soft contact glow in `rgb` at peak alpha `a`, rendered once per theme.
+ * Clear under the body (so the glass stays see-through), peaking just
+ * outside the rim, then a smooth Gaussian-like falloff. The renderer draws it nudged
+ * down and a little flattened, like light pooling under a drop. Replaces a
+ * per-draw `shadowBlur`, which is the costliest canvas op at high DPR.
  */
 function glowSprite(rgb: RGB, a: number): CanvasImageSource | null {
   const o = offscreen(GLOW_PX, GLOW_PX);
@@ -253,10 +278,46 @@ function glowSprite(rgb: RGB, a: number): CanvasImageSource | null {
   const [cv, cx] = o;
   const h = GLOW_PX / 2;
   const gr = cx.createRadialGradient(h, h, 0, h, h, h);
-  const stops: [number, number][] = [[0, 1], [GLOW_RIM, 0.9], [0.72, 0.55], [0.82, 0.25], [0.91, 0.08], [1, 0]];
+  const stops: [number, number][] = [[0, 0], [0.5, 0], [GLOW_RIM, 0.9], [0.72, 0.55], [0.82, 0.25], [0.91, 0.08], [1, 0]];
   for (const [o2, f] of stops) gr.addColorStop(o2, rgba(rgb, a * f));
   cx.fillStyle = gr;
   cx.fillRect(0, 0, GLOW_PX, GLOW_PX);
+  return cv;
+}
+
+/** Glass sprite size in px; it covers the unit square [-1, 1]² of a droplet. */
+const GLASS_PX = 256;
+
+/**
+ * White glass highlights for every droplet, rendered once per theme (they
+ * are colourless, so one sprite serves all tones): a crisp elliptical
+ * primary specular upper-left (alpha 0.85), a small secondary highlight
+ * beside it, and a faint caustic band inside the bottom rim where light
+ * focused through the drop exits. Everything sits within radius
+ * 1 − DROPLET_INSET, so it stays inside the wobbling outline.
+ */
+function glassSprite(): CanvasImageSource | null {
+  const o = offscreen(GLASS_PX, GLASS_PX);
+  if (!o) return null;
+  const [cv, cx] = o;
+  const h = GLASS_PX / 2;
+  const blob = (x: number, y: number, rx: number, ry: number, rot: number, stops: [number, number][]): void => {
+    cx.setTransform(1, 0, 0, 1, h + h * x, h + h * y);
+    cx.rotate(rot);
+    cx.scale(h * rx, h * ry);
+    const gr = cx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    for (const [o2, a] of stops) gr.addColorStop(o2, `rgba(255,255,255,${a})`);
+    cx.fillStyle = gr;
+    cx.beginPath();
+    cx.arc(0, 0, 1, 0, TAU);
+    cx.fill();
+  };
+  // Caustic: a wide, flat, faint band low in the drop, a little right of centre.
+  blob(0.1, 0.56, 0.52, 0.2, 0.12, [[0, 0.34], [0.55, 0.18], [1, 0]]);
+  // Primary specular: crisp plateau, quick falloff.
+  blob(-0.36, -0.44, 0.3, 0.17, -0.65, [[0, 0.85], [0.62, 0.8], [0.85, 0.35], [1, 0]]);
+  // Secondary: a small round glint beside the primary.
+  blob(0.02, -0.66, 0.065, 0.065, 0, [[0, 0.7], [0.5, 0.55], [1, 0]]);
   return cv;
 }
 
@@ -291,22 +352,19 @@ function readTheme(ctx: CanvasRenderingContext2D | null): Theme {
     const rgb = parseColor(cssVar(`--c-${t}`)) ?? (parseColor(FALLBACK[t]) as RGB);
     let body: CanvasGradient | null = null;
     if (ctx) {
-      // Unit-space body: focal highlight up-left, glassy centre, denser rim.
-      body = ctx.createRadialGradient(-0.34, -0.42, 0, 0, 0, 1);
-      body.addColorStop(0, rgba(mix(rgb, WHITE, dark ? 0.55 : 0.72), dark ? 0.62 : 0.8));
-      body.addColorStop(0.45, rgba(rgb, 0.36));
-      body.addColorStop(0.85, rgba(rgb, 0.46));
-      body.addColorStop(1, rgba(rgb, 0.55));
+      // Unit-space clear-glass body: nearly clear centre, denser toward the edge so the outline reads.
+      body = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      for (let q = 0; q < BODY_STOPS.length; q++) body.addColorStop(BODY_STOPS[q], rgba(rgb, BODY_ALPHA[q]));
     }
-    const glowA = dark ? 0.5 : 0.32;
-    return { rgb, solid: rgba(rgb, 1), rim: rgba(rgb, 0.6), glow: rgba(rgb, glowA), body, halo: ctx ? glowSprite(rgb, glowA) : null };
+    return {
+      rgb,
+      solid: rgba(rgb, 1),
+      rim: rgba(rgb, 0.6),
+      edge: rgba(mix(rgb, WHITE, dark ? EDGE_LIFT.dark : EDGE_LIFT.light), EDGE_ALPHA_RIM),
+      body,
+      halo: ctx ? glowSprite(rgb, GLOW_ALPHA) : null,
+    };
   });
-  let specular: CanvasGradient | null = null;
-  if (ctx) {
-    specular = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-    specular.addColorStop(0, `rgba(255,255,255,${dark ? 0.7 : 0.9})`);
-    specular.addColorStop(1, 'rgba(255,255,255,0)');
-  }
   const cardBg = cssVar('--card-bg') || (dark ? '#1e2230' : '#ffffff');
   const ff = cssVar('--sl-font') || FONT_STACK;
   return {
@@ -318,8 +376,7 @@ function readTheme(ctx: CanvasRenderingContext2D | null): Theme {
     cardBg,
     cardBorder: cssVar('--card-border') || (dark ? 'rgba(226,232,240,0.12)' : 'rgba(15,23,42,0.1)'),
     cardShadow: dark ? 'rgba(0,0,0,0.45)' : 'rgba(15,23,42,0.14)',
-    specular,
-    caustic: dark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.45)',
+    glass: ctx ? glassSprite() : null,
     fonts: {
       root: `600 20px ${ff}`,
       topic: `600 18px ${ff}`,
@@ -582,12 +639,15 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     const cy = (ay + by) / 2 + dx * EDGE_BEND;
     const la = Math.hypot(cx - ax, cy - ay) || 1;
     const lb = Math.hypot(cx - bx, cy - by) || 1;
-    geo[0] = ax + ((cx - ax) / la) * rad[A];
-    geo[1] = ay + ((cy - ay) / la) * rad[A];
+    // Trim to just inside the rim so the thread still meets the wobbling outline (seen through the glass).
+    const ta = rad[A] * (1 - DROPLET_INSET);
+    const tb = rad[B] * (1 - DROPLET_INSET);
+    geo[0] = ax + ((cx - ax) / la) * ta;
+    geo[1] = ay + ((cy - ay) / la) * ta;
     geo[2] = cx;
     geo[3] = cy;
-    geo[4] = bx + ((cx - bx) / lb) * rad[B];
-    geo[5] = by + ((cy - by) / lb) * rad[B];
+    geo[4] = bx + ((cx - bx) / lb) * tb;
+    geo[5] = by + ((cy - by) / lb) * tb;
     return true;
   };
   /**
@@ -647,39 +707,24 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     }
     const k = kind[i];
     c.globalAlpha = alpha;
-    // Glow: the pre-rendered sprite, its rim ring matched to the droplet rim, nudged down a little like a drop shadow. Skipped while the camera moves.
+    // Contact glow: the pre-rendered sprite, its rim ring matched to the droplet rim, nudged down and a little flattened like light pooling under a drop. Skipped while the camera moves.
     if (!moving && tn.halo && (emphasis || k <= KIND_TOPIC || (k === KIND_CONCEPT && R >= 10))) {
       const ext = (R / GLOW_RIM) * (emphasis ? 1.12 : 1);
       const dy = k <= KIND_TOPIC ? 4 : 2;
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
-      c.drawImage(tn.halo, sx - ext, sy - ext + dy, 2 * ext, 2 * ext);
+      c.drawImage(tn.halo, sx - ext, sy - 0.92 * ext + dy, 2 * ext, 1.84 * ext);
     }
-    c.setTransform(dpr * R, 0, 0, dpr * R, dpr * sx, dpr * sy);
+    // Body, rim and highlights share the droplet transform: unit space, with the breathing squash.
+    const s = breath(clock, seed[i], reduced);
+    c.setTransform(dpr * R * (2 - s), 0, 0, dpr * R * s, dpr * sx, dpr * sy);
     c.beginPath();
     outline(c, i);
     if (tn.body) c.fillStyle = tn.body;
     c.fill();
-    c.lineWidth = (emphasis ? 2 : 1) / R;
-    c.strokeStyle = tn.rim;
+    c.lineWidth = (emphasis ? 2 : EDGE_PX) / R;
+    c.strokeStyle = tn.edge;
     c.stroke();
-    if (R < 8) return;
-    // Caustic crescent, lower right, as light focused through the drop.
-    c.beginPath();
-    c.arc(0, 0, 0.74, 0.12 * Math.PI, 0.46 * Math.PI);
-    c.lineWidth = Math.min(0.07, 3 / R);
-    c.lineCap = 'round';
-    c.strokeStyle = theme.caustic;
-    c.stroke();
-    // Specular highlight, upper left.
-    if (theme.specular) {
-      c.translate(-0.36, -0.44);
-      c.rotate(-0.65);
-      c.scale(0.3, 0.17);
-      c.beginPath();
-      c.arc(0, 0, 1, 0, TAU);
-      c.fillStyle = theme.specular;
-      c.fill();
-    }
+    if (R >= 6 && theme.glass) c.drawImage(theme.glass, -1, -1, 2, 2);
   };
 
   const cardText = (c: CanvasRenderingContext2D, i: number): CardText => {

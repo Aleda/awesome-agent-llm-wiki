@@ -1,21 +1,30 @@
 /**
- * Droplet outline and float motion (Task 11, spec §8.3). Pure functions
- * of time and a per-node integer seed, so nothing needs to be stored per
- * node and an off-screen node costs nothing.
+ * Droplet outline and float motion (Task 11, spec §8.3; polish G1). Pure
+ * functions of time and a per-node integer seed, so nothing needs to be
+ * stored per node and an off-screen node costs nothing.
  *
  * Outline: 8 control points on a circle whose radius is modulated by two
- * low-frequency harmonics (2 and 3 lobes) drifting at different speeds,
- * peak amplitude 0.03·r + 0.015·r = 0.045·r (< 0.06·r). The renderer joins
- * the points with a closed Catmull-Rom curve.
- * Drift: an independent slow sine per axis (period 6–12 s), amplitude
- * 1.4 px per axis, so |drift| ≤ 1.4·√2 ≈ 1.98 px.
- * Reduced motion: a perfect circle and zero drift.
+ * low-frequency harmonics (2 and 3 lobes) drifting at different speeds
+ * (periods 4.5–6 s and 3.5–5 s), peak amplitude 0.055·r + 0.035·r = 0.09·r.
+ * The renderer joins the points with a closed Catmull-Rom curve.
+ * Breathing: a gentle vertical squash `breath()` (≤ 2.5 %, period 4–6 s);
+ * the renderer scales y by it and x by its reciprocal-ish `2 − s`.
+ * Drift: an independent slow sine per axis (period 8–14 s), amplitude
+ * 3 px per axis.
+ * Reduced motion: a perfect circle, no squash and zero drift.
  */
 
 export const DROPLET_POINTS = 8;
-const A2 = 0.03;
-const A3 = 0.015;
-const DRIFT_AMP = 1.4;
+const A2 = 0.055;
+const A3 = 0.035;
+const BREATH = 0.025;
+const DRIFT_AMP = 3;
+/**
+ * Worst inward dent of the outline as a fraction of r: wobble and squash
+ * together, (1 − 0.09)·(1 − 0.025) ≈ 0.887, rounded up. Edges are trimmed
+ * to r·(1 − DROPLET_INSET) so they always reach the moving rim.
+ */
+export const DROPLET_INSET = 0.12;
 const TAU = Math.PI * 2;
 
 /** Deterministic hash of `seed` and `salt` to [0, 1). */
@@ -34,8 +43,8 @@ export function hash01(seed: number, salt: number): number {
 export function dropletInto(out: Float64Array, r: number, t: number, seed: number, reduced: boolean): void {
   const p2 = TAU * hash01(seed, 1);
   const p3 = TAU * hash01(seed, 2);
-  const w2 = TAU / (6.5 + 3 * hash01(seed, 3));
-  const w3 = TAU / (4.5 + 2.5 * hash01(seed, 4));
+  const w2 = TAU / (4.5 + 1.5 * hash01(seed, 3));
+  const w3 = TAU / (3.5 + 1.5 * hash01(seed, 4));
   const rot = TAU * hash01(seed, 5);
   for (let i = 0; i < DROPLET_POINTS; i++) {
     const a = rot + (i * TAU) / DROPLET_POINTS;
@@ -53,6 +62,12 @@ export function dropletPoints(r: number, t: number, seed: number, reduced: boole
   return pts;
 }
 
+/** Vertical squash factor at time `t` (seconds), in [1 − 0.025, 1 + 0.025]; exactly 1 under reduced motion. */
+export function breath(t: number, seed: number, reduced: boolean): number {
+  if (reduced) return 1;
+  return 1 + BREATH * Math.sin((TAU * t) / (4 + 2 * hash01(seed, 10)) + TAU * hash01(seed, 11));
+}
+
 /** Write the screen-px float offset at time `t` (seconds) into `out[off]`, `out[off + 1]`. Allocation-free variant used by the renderer. */
 export function driftInto(out: Float64Array, off: number, t: number, seed: number, reduced: boolean): void {
   if (reduced) {
@@ -60,8 +75,8 @@ export function driftInto(out: Float64Array, off: number, t: number, seed: numbe
     out[off + 1] = 0;
     return;
   }
-  const px = 6 + 6 * hash01(seed, 6);
-  const py = 6 + 6 * hash01(seed, 7);
+  const px = 8 + 6 * hash01(seed, 6);
+  const py = 8 + 6 * hash01(seed, 7);
   out[off] = DRIFT_AMP * Math.sin((TAU * t) / px + TAU * hash01(seed, 8));
   out[off + 1] = DRIFT_AMP * Math.sin((TAU * t) / py + TAU * hash01(seed, 9));
 }
