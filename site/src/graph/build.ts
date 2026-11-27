@@ -342,6 +342,93 @@ function finitePrevPos(
 }
 
 /**
+ * Rigid carry (final fix F1, ruling R47). When topics are re-spaced on the
+ * ring (topic count changed, or the ring grew), the low-alpha pass alone
+ * can't bring their concepts along: the concepts' own sources stay pinned
+ * and hold them back. So before any simulation, every pinned (has a prev
+ * position) concept of a moved topic is carried by that topic's motion:
+ * rotated about the root by the topic's angle change, plus the topic's
+ * radial change (`p' = R(Δθ)(p − T₀) + T₁`, a rigid motion that keeps the
+ * concept's distance and bearing to its topic). A concept in several
+ * topics takes the mean of their displacements (an unmoved topic counts
+ * as zero), so a bridge concept stays between its topics. A pinned source
+ * whose concept relations all point at carried concepts is carried the
+ * same way (mean of those concepts' displacement fields at the source's
+ * own position), keeping its distance to its concept. The low-alpha pass
+ * then tidies up. A topic with no valid prev position (new) carries
+ * nothing. Deterministic: pure arithmetic, no randomness.
+ */
+function carryWithMovedTopics(
+  sortedEntries: [PageId, PageInfo][],
+  idx: GeneratedIndex,
+  prev: Record<PageId, [number, number]>,
+  nodeById: Map<PageId, BuildNode>,
+  movedTopics: Set<PageId>,
+  newIds: Set<PageId>,
+): void {
+  type Field = (p: [number, number]) => [number, number];
+  const topicField = new Map<PageId, Field>();
+  for (const id of movedTopics) {
+    const from = finitePrevPos(prev, id);
+    if (from === undefined) continue;
+    const to = nodeById.get(id)!;
+    const da = Math.atan2(to.y, to.x) - Math.atan2(from[1], from[0]);
+    const cos = Math.cos(da);
+    const sin = Math.sin(da);
+    topicField.set(id, ([x, y]) => {
+      const rx = x - from[0];
+      const ry = y - from[1];
+      return [to.x + cos * rx - sin * ry - x, to.y + sin * rx + cos * ry - y];
+    });
+  }
+  if (topicField.size === 0) return;
+
+  const mean = (fields: Field[], p: [number, number]): [number, number] => {
+    let dx = 0;
+    let dy = 0;
+    for (const f of fields) {
+      const [fx, fy] = f(p);
+      dx += fx;
+      dy += fy;
+    }
+    return [dx / fields.length, dy / fields.length];
+  };
+  const zero: Field = () => [0, 0];
+
+  // Concepts: displacement field = mean over their topics.
+  const conceptField = new Map<PageId, Field>();
+  for (const [id, info] of sortedEntries) {
+    if (info.type !== 'concept' || newIds.has(id)) continue;
+    const topicIds = info.topics.map((slug) => `wiki/topics/${slug}`).filter((t) => nodeById.has(t));
+    if (!topicIds.some((t) => topicField.has(t))) continue;
+    const fields = topicIds.map((t) => topicField.get(t) ?? zero);
+    conceptField.set(id, (p) => mean(fields, p));
+  }
+  if (conceptField.size === 0) return;
+
+  // Sources: carried only if every concept they relate to is carried. Read
+  // positions before moving anything, so order doesn't matter.
+  const moves: [BuildNode, [number, number]][] = [];
+  for (const [id, f] of conceptField) {
+    const node = nodeById.get(id)!;
+    moves.push([node, f([node.x, node.y])]);
+  }
+  for (const [id, info] of sortedEntries) {
+    if (!SOURCE_TYPES.has(info.type) || newIds.has(id)) continue;
+    const concepts = [
+      ...new Set(idx.edges.filter((e) => e.from === id && nodeById.get(e.to)?.t === 'concept').map((e) => e.to)),
+    ];
+    if (concepts.length === 0 || !concepts.every((c) => conceptField.has(c))) continue;
+    const node = nodeById.get(id)!;
+    moves.push([node, mean(concepts.map((c) => conceptField.get(c)!), [node.x, node.y])]);
+  }
+  for (const [node, [dx, dy]] of moves) {
+    node.x += dx;
+    node.y += dy;
+  }
+}
+
+/**
  * Build the full `GraphData` for `idx`: nodes (one per non-`raw` page) in
  * deterministic sort order, edges (index graph edges between two graph
  * nodes, plus auto topic->root `part-of` edges and `by` edges), and the
@@ -503,6 +590,8 @@ export function buildGraph(
     node.x = 0;
     node.y = 0;
   }
+
+  carryWithMovedTopics(sortedEntries, idx, prev, nodeById, movedTopics, newIds);
 
   // Stability (spec §8.1 "已有节点尽量不动"): a node with a valid prev
   // position is pinned, unless it is one layout-link hop from a new node

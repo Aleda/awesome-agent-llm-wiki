@@ -235,6 +235,75 @@ describe('adding a topic re-places the ring and releases moved topics\' concepts
   });
 });
 
+/**
+ * Root + `n` topics; each topic `i` with `withContent(i)` gets 3 concepts,
+ * each concept 3 papers that `supports` only that concept.
+ */
+function contentIndex(n: number, withContent: (i: number) => boolean = () => true): GeneratedIndex {
+  const pages: Record<string, PageInfo> = {};
+  const edges: Edge[] = [];
+  const page = (id: string, over: Partial<PageInfo>): PageInfo => ({ id, type: 'topic', title: id, summary: '概要', topics: [], by: [], insights: [], ...over });
+  pages['wiki/topics/root'] = page('wiki/topics/root', { title: 'Agent', root: true, order: 0 });
+  for (let i = 0; i < n; i++) {
+    const slug = `t${String(i).padStart(2, '0')}`;
+    pages[`wiki/topics/${slug}`] = page(`wiki/topics/${slug}`, { title: TITLE12, order: i + 1 });
+    if (!withContent(i)) continue;
+    for (let c = 0; c < 3; c++) {
+      const cid = `wiki/concepts/c${slug}-${c}`;
+      pages[cid] = page(cid, { type: 'concept', title: `概念${slug}${c}`, topics: [slug], status: 'established' });
+      edges.push({ from: cid, to: `wiki/topics/${slug}`, rel: 'part-of' });
+      for (let s = 0; s < 3; s++) {
+        const sid = `wiki/papers/p${slug}-${c}-${s}`;
+        pages[sid] = page(sid, { type: 'paper', title: `论文${slug}${c}${s}`, topics: [slug], date: '2026-11-01' });
+        edges.push({ from: sid, to: cid, rel: 'supports' });
+      }
+    }
+  }
+  const backlinks: Record<string, Edge[]> = {};
+  for (const e of edges) (backlinks[e.to] ??= []).push(e);
+  return { pages, edges, backlinks, redirects: {} };
+}
+
+describe('concepts and their sources follow re-spaced topics (final fix F1, ruling R47)', () => {
+  const at = (g: GraphData, id: string) => g.nodes.find((x) => x.id === id)!;
+  const dist = (g: GraphData, a: string, b: string) => Math.hypot(at(g, a).x - at(g, b).x, at(g, a).y - at(g, b).y);
+  const positions = (g: GraphData) => Object.fromEntries(g.nodes.map((x) => [x.id, [x.x, x.y] as [number, number]]));
+
+  /** Every concept stays within ±15% of its pre-change distance to its topic; every source likewise to its concept. */
+  function expectCarried(before: GraphData, after: GraphData): void {
+    for (const c of before.nodes.filter((x) => x.t === 'concept')) {
+      const t = `wiki/topics/${c.tp[0]}`;
+      const d0 = dist(before, c.id, t);
+      expect(dist(after, c.id, t) / d0, `${c.id} → ${t}: ${d0.toFixed(0)} → ${dist(after, c.id, t).toFixed(0)}`).toBeGreaterThanOrEqual(0.85);
+      expect(dist(after, c.id, t) / d0, `${c.id} → ${t}: ${d0.toFixed(0)} → ${dist(after, c.id, t).toFixed(0)}`).toBeLessThanOrEqual(1.15);
+    }
+    for (const s of before.nodes.filter((x) => x.t === 'paper')) {
+      const c = s.id.replace('wiki/papers/p', 'wiki/concepts/c').replace(/-\d$/, '');
+      const d0 = dist(before, s.id, c);
+      expect(dist(after, s.id, c) / d0, `${s.id} → ${c}: ${d0.toFixed(0)} → ${dist(after, s.id, c).toFixed(0)}`).toBeGreaterThanOrEqual(0.85);
+      expect(dist(after, s.id, c) / d0, `${s.id} → ${c}: ${d0.toFixed(0)} → ${dist(after, s.id, c).toFixed(0)}`).toBeLessThanOrEqual(1.15);
+    }
+  }
+
+  test.each([
+    ['4 → 5, new topic empty', 4, 5, (i: number) => i < 4],
+    ['4 → 5, new topic with content', 4, 5, () => true],
+    ['15 → 16, ring grows', 15, 16, (i: number) => i < 15],
+  ] as const)('%s: concept–topic and source–concept distances stay within ±15%%', (_name, from, to, withContent) => {
+    const before = buildGraph(contentIndex(from), {});
+    const after = buildGraph(contentIndex(to, withContent), positions(before));
+    if (to === 16) expect(after.ring).toBeGreaterThan(before.ring);
+    expectCarried(before, after);
+  });
+
+  test('unchanged content with sources: rebuild is byte-identical', () => {
+    const g = buildGraph(contentIndex(5), {});
+    expect(JSON.stringify(buildGraph(contentIndex(5), positions(g)))).toBe(JSON.stringify(g));
+    const moved = buildGraph(contentIndex(16, (i) => i < 15), positions(buildGraph(contentIndex(15), {})));
+    expect(JSON.stringify(buildGraph(contentIndex(16, (i) => i < 15), positions(moved)))).toBe(JSON.stringify(moved));
+  });
+});
+
 describe('topic droplet floor below K_MIN (polish G4)', () => {
   test('FULL_FLOOR_K equals K_MIN; at and above it the floors are unchanged', () => {
     expect(FULL_FLOOR_K).toBe(K_MIN);
