@@ -9,7 +9,7 @@
 import { describe, expect, test } from 'vitest';
 import { buildGraph, ringRadius, topicLabelGapWorld, type GraphData } from '../src/graph/build';
 import type { Edge, GeneratedIndex, PageInfo } from '../src/lib/content-index';
-import { initialCamera, K_MIN, TOPIC_RING, worldToScreen, zoomAt, type Camera } from '../src/graph/camera';
+import { initialCamera, K_MIN, TOPIC_RING, worldToScreen, zoomAt, zoomFloor, type Camera } from '../src/graph/camera';
 import { FULL_FLOOR_K, LEVEL_SCALE, isRootNode, screenRadius } from '../src/graph/lod';
 import { createRenderer } from '../src/graph/render';
 
@@ -228,5 +228,44 @@ describe('topic droplet floor below K_MIN (polish G4)', () => {
   test('below K_MIN the floor shrinks with k (world-scale droplets)', () => {
     expect(screenRadius({ t: 'topic', r: 44 }, 0.05)).toBeCloseTo(12);
     expect(screenRadius({ t: 'topic', r: 60, root: true }, 0.05)).toBeCloseTo(17);
+  });
+});
+
+describe('zoom floor on real content, ring 1000 (polish G4, ruling R45)', () => {
+  // Real content: 4 topics, so ring = 1000 and the floor drops below K_MIN
+  // only when min(w, h − top) < ~369 px (fit = (min/2 − 80) / 1044 < 0.1).
+  const g = ringGraph(4);
+  const floorCase = (w: number, h: number) => {
+    const cam = initialCamera({ w, h, top: TOP }, maxTopicR(g), [0, 0], g.ring);
+    const fit = (Math.min(w, h - TOP) / 2 - 80) / (1000 + 44);
+    return { cam, fit, floor: zoomFloor(cam) };
+  };
+
+  test('landscape phone 844×390: the whole ring fits, the floor is that fit k (< K_MIN), zoomAt stops there', () => {
+    expect(g.ring).toBe(1000);
+    const { cam, fit, floor } = floorCase(844, 390);
+    expect(fit).toBeLessThan(K_MIN);
+    expect(cam.k).toBeCloseTo(fit, 10);
+    expect(floor).toBe(cam.k);
+    for (const t of topics(g)) {
+      const [x, y] = worldToScreen(cam, [t.x, t.y]);
+      const r = screenRadius(t, cam.k);
+      expect(x - r).toBeGreaterThanOrEqual(0);
+      expect(x + r).toBeLessThanOrEqual(844);
+      expect(y - r).toBeGreaterThanOrEqual(TOP);
+      expect(y + r).toBeLessThanOrEqual(390);
+    }
+    expect(zoomAt(cam, [422, 221], 0.5, floor).k).toBe(floor);
+    expect(zoomAt(cam, [422, 221], 0.01, floor).k).toBe(floor);
+  });
+
+  test.each([
+    [1440, 900],
+    [375, 667],
+  ])('%i×%i: the floor is exactly K_MIN, as before G4', (w, h) => {
+    const { cam, floor } = floorCase(w, h);
+    expect(cam.k).toBeGreaterThanOrEqual(K_MIN);
+    expect(floor).toBe(K_MIN);
+    expect(zoomAt(cam, [w / 2, h / 2], 0.01, floor).k).toBe(K_MIN);
   });
 });
