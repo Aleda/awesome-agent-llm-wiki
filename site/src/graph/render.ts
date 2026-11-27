@@ -25,8 +25,23 @@
  *     path per (colour, dim) bucket: a frame's canvas op count, which is
  *     what Chromium pays for on the main thread when it serializes the
  *     canvas, stays near the number of large droplets (polish G2).
- *  4. Screen-space labels with a halo, L2 source cards, hover relation
- *     labels and the focus ring.
+ *  4. L2 source cards, then screen-space labels (polish G5, Obsidian-style
+ *     density): a placement pass picks which labels to draw. Candidates are
+ *     the root, topics, concepts whose per-node fade-in alpha
+ *     (`nodeLabelAlpha`, earlier for more important concepts) is above
+ *     zero, and entities when shown,
+ *     inside the viewport grown by PAN_SLACK. They are taken hovered node
+ *     first, then the focus, then the hovered node's and the focus's
+ *     neighbours, then everyone by build-time importance `w` (while
+ *     hovering, only the hovered node and its neighbours). Each label box
+ *     is kept only if it clears every box already kept (by a gap that
+ *     covers drift and a 2 % zoom) and every `ViewState.reserved` rect,
+ *     up to one label per LABEL_AREA_PX of screen. The placement is cached:
+ *     it is redone only when k moves more than 2 %, the view leaves the
+ *     slack, or the visible set, hover, focus, reserved rects, size or
+ *     theme change; a pan just moves the kept labels with their nodes.
+ *     Labels are pre-rendered haloed sprites (`drawLabel`). Then the hover
+ *     relation pills and the focus ring.
  *
  * Camera convention: see camera.ts (`screen = (world - cam) · k`).
  */
@@ -36,7 +51,7 @@ import type { PageId } from '../lib/content-index';
 import type { PageType } from '../lib/schema';
 import { REL_LABEL, TYPE_LABEL } from '../lib/labels';
 import type { Camera } from './camera';
-import { CARD_H, CARD_W, isRootNode, lodAlpha, screenRadius } from './lod';
+import { CARD_H, CARD_W, isRootNode, lodAlpha, nodeLabelAlpha, screenRadius } from './lod';
 import { breath, DROPLET_INSET, DROPLET_POINTS, dropletInto, driftInto } from './droplet';
 
 export interface ViewState {
@@ -53,6 +68,22 @@ export interface ViewState {
   neighbors?: Set<PageId>;
   /** Animation clock in ms, normally the rAF timestamp; defaults to `performance.now()`. */
   time?: number;
+  /** Screen rects (CSS px) no node label may cover: the top bar and the open side panel (polish G5). */
+  reserved?: readonly ScreenRect[];
+}
+
+export interface ScreenRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** One label per this many CSS px² of viewport at most (polish G5). */
+export const LABEL_AREA_PX = 9000;
+/** Most node labels a `w` × `h` CSS px view draws in one frame. */
+export function labelCap(w: number, h: number): number {
+  return Math.floor((Math.max(0, w) * Math.max(0, h)) / LABEL_AREA_PX);
 }
 
 export interface Renderer {
@@ -67,14 +98,12 @@ export interface Renderer {
    * avoid these; e2e uses them to check labels stay on screen (Task 12).
    */
   labelBoxes(): LabelBox[];
+  /** Label placement counters: `placements` counts placement passes since creation (the cache test reads it). */
+  labelStats(): { placements: number; placed: number };
 }
 
-export interface LabelBox {
+export interface LabelBox extends ScreenRect {
   id: PageId;
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
 }
 
 // ---------------------------------------------------------------- culling
@@ -515,9 +544,32 @@ const HALO_PX = 3.5;
 const LABEL_SPRITES_PER_FRAME = 32;
 const LABEL_SPRITE_CAP = 2000;
 
+/**
+ * Label placement (polish G5). PAN_SLACK: CSS px the placement region
+ * extends past each viewport edge, so a pan up to that far reuses it.
+ * PLACE_GAP: px kept between label boxes at placement, covering both
+ * nodes' drift (±3 px per axis each); PLACE_ZOOM: k may move this
+ * fraction before a re-place, and the gap grows by it times the
+ * anchors' distance (and the droplet radii, which labels hang below) so
+ * kept labels never meet in between. GRID_PX: collision grid cell size.
+ */
+const PAN_SLACK = 160;
+const PLACE_GAP = 7;
+const PLACE_ZOOM = 0.02;
+const PLACE_ZOOM_GAP = 0.021;
+const GRID_PX = 96;
+/** Largest extra gap a pair of label boxes can need (anchors at most ~2 label widths apart), so the grid query never misses a clash. */
+const GRID_REACH = 24;
+const MAX_RESERVED = 8;
+const TIER_HOVER = 0;
+const TIER_FOCUS = 1;
+const TIER_HOVER_NB = 2;
+const TIER_FOCUS_NB = 3;
+const TIER_REST = 4;
+
 interface LabelSprite {
   img: CanvasImageSource;
-  /** CSS px from the anchor (x centre, y top or middle) to the sprite's top-left corner. */
+  /** CSS px from the anchor (x centre, y top) to the sprite's top-left corner. */
   ox: number;
   oy: number;
   /** Drawn size in CSS px: the sprite canvas size / dpr, so it maps 1:1 to device pixels. */
@@ -656,26 +708,25 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       curFont = f;
     }
   };
-  /** Label sprites by font, then fill colour, then text; one cache per baseline (top, middle). Halo colour and DPR are fixed per cache (see `refreshTheme`, and the DPR check in `draw`). */
+  /** Label sprites by font, then fill colour, then text. Halo colour and DPR are fixed per cache (see `refreshTheme`, and the DPR check in `draw`). */
   const sprites = new Map<string, Map<string, Map<string, LabelSprite>>>();
-  const spritesMid = new Map<string, Map<string, Map<string, LabelSprite>>>();
   let nSprites = 0;
   let spriteBudget = 0;
   let spriteDpr = 0;
   /** Font size in px of a `ctx.font` string. */
   const fontPx = (f: string): number => Number(/(\d+(?:\.\d+)?)px/.exec(f)?.[1] ?? 12);
-  const buildSprite = (c: CanvasRenderingContext2D, f: string, colour: string, s: string, middle: boolean): LabelSprite | null => {
+  const buildSprite = (c: CanvasRenderingContext2D, f: string, colour: string, s: string): LabelSprite | null => {
     const px = fontPx(f);
     const w = textWidth(c, f, s) + 2 * LABEL_PAD;
     const h = Math.ceil(px * 1.5) + 2 * LABEL_PAD;
     const o = offscreen(Math.ceil(w * dpr), Math.ceil(h * dpr));
     if (!o) return null;
     const [cv, cx] = o;
-    const oy = middle ? LABEL_PAD + 0.75 * px : LABEL_PAD;
+    const oy = LABEL_PAD;
     cx.setTransform(dpr, 0, 0, dpr, 0, 0);
     cx.font = f;
     cx.textAlign = 'left';
-    cx.textBaseline = middle ? 'middle' : 'top';
+    cx.textBaseline = 'top';
     cx.lineJoin = 'round';
     cx.lineWidth = HALO_PX;
     cx.strokeStyle = theme.halo;
@@ -686,44 +737,47 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     return { img: cv, ox: w / 2, oy, w: cv.width / dpr, h: cv.height / dpr };
   };
   /**
-   * Draw `s` centred on `x`, its top (or middle) at `y`, in font `f` and
-   * `colour` with the theme halo, at the context's current globalAlpha and
-   * the dpr transform. Uses the cached sprite, building it within the frame's
-   * budget; otherwise strokes and fills the text directly.
+   * Draw `s` centred on `x`, its top at `y`, in font `f` and `colour` with
+   * the theme halo, at the context's current globalAlpha and the dpr
+   * transform. Uses the cached sprite, building it within the frame's
+   * budget; otherwise strokes and fills the text directly at the same
+   * device-pixel origin the sprite would use, so a label does not shift
+   * when its sprite arrives a frame later.
    */
-  const drawLabel = (c: CanvasRenderingContext2D, f: string, colour: string, s: string, x: number, y: number, middle: boolean): void => {
-    const cache = middle ? spritesMid : sprites;
-    let byColour = cache.get(f);
-    if (!byColour) cache.set(f, (byColour = new Map()));
+  const drawLabel = (c: CanvasRenderingContext2D, f: string, colour: string, s: string, x: number, y: number): void => {
+    let byColour = sprites.get(f);
+    if (!byColour) sprites.set(f, (byColour = new Map()));
     let byText = byColour.get(colour);
     if (!byText) byColour.set(colour, (byText = new Map()));
     let sp = byText.get(s);
     if (!sp && spriteBudget > 0 && ctx) {
       spriteBudget--;
-      const built = buildSprite(c, f, colour, s, middle);
+      const built = buildSprite(c, f, colour, s);
       if (built) {
         sp = built;
         byText.set(s, sp);
         nSprites++;
       } else spriteBudget = 0; // no offscreen canvases here: draw directly from now on
     }
+    const ox = sp ? sp.ox : textWidth(c, f, s) / 2 + LABEL_PAD;
+    const x0 = Math.round((x - ox) * dpr) / dpr;
+    const y0 = Math.round((y - LABEL_PAD) * dpr) / dpr;
     if (sp) {
-      c.drawImage(sp.img, Math.round((x - sp.ox) * dpr) / dpr, Math.round((y - sp.oy) * dpr) / dpr, sp.w, sp.h);
+      c.drawImage(sp.img, x0, y0, sp.w, sp.h);
       return;
     }
     font(c, f);
-    c.textAlign = 'center';
-    c.textBaseline = middle ? 'middle' : 'top';
+    c.textAlign = 'left';
+    c.textBaseline = 'top';
     c.lineJoin = 'round';
     c.lineWidth = HALO_PX;
     c.strokeStyle = theme.halo;
     c.fillStyle = colour;
-    c.strokeText(s, x, y);
-    c.fillText(s, x, y);
+    c.strokeText(s, x0 + LABEL_PAD, y0 + LABEL_PAD);
+    c.fillText(s, x0 + LABEL_PAD, y0 + LABEL_PAD);
   };
   const clearSprites = (): void => {
     sprites.clear();
-    spritesMid.clear();
     nSprites = 0;
   };
   /** Width of `s` in font `f`, measured once (sets the font only on a cache miss). */
@@ -934,6 +988,223 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     c.fillText(text.summary, x0 + 16, y0 + 52);
   };
 
+  // ------------------------------------------------------------ label placement (polish G5)
+  // Label-able nodes (everything but sources) by importance `w` desc, then index.
+  const labelOrder = Int32Array.from(nodes.map((_, i) => i).filter((i) => kind[i] !== KIND_SOURCE)).sort((p, q) => (nodes[q].w ?? 0) - (nodes[p].w ?? 0) || p - q);
+  /** Concept importance rank in [0, 1] (log scale), for the per-node label fade-in. */
+  const rank = new Float64Array(N);
+  for (const kd of [KIND_CONCEPT]) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < N; i++) {
+      if (kind[i] !== kd) continue;
+      const lw = Math.log1p(nodes[i].w ?? 0);
+      lo = Math.min(lo, lw);
+      hi = Math.max(hi, lw);
+    }
+    if (!(hi > lo)) continue;
+    for (let i = 0; i < N; i++) if (kind[i] === kd) rank[i] = (Math.log1p(nodes[i].w ?? 0) - lo) / (hi - lo);
+  }
+  const tier = new Uint8Array(N);
+  /** Placed labels in priority order, their boxes (placement screen space: undrifted, at the placement camera) and anchors. */
+  const plList = new Int32Array(N);
+  const pbox = new Float64Array(4 * N);
+  const panc = new Float64Array(3 * N);
+  let nPl = 0;
+  let placements = 0;
+  let pValid = false;
+  let pK = 0;
+  let pX = 0;
+  let pY = 0;
+  let pHover = -1;
+  let pFocus = -1;
+  let pNb = -1;
+  let pOk = 0;
+  const pRes = new Float64Array(4 * MAX_RESERVED);
+  let pnRes = -1;
+  // Collision grid over the placement region: per-cell linked lists of placed-box entries.
+  let gridHead = new Int32Array(0);
+  let gridW = 0;
+  let entNext = new Int32Array(256);
+  let entBox = new Int32Array(256);
+  let nEnt = 0;
+  const geom = new Float64Array(4);
+  /** Screen box (halo included) of node i's label with its anchor at (x, y) and droplet radius R, into `geom`. */
+  const labelGeom = (c: CanvasRenderingContext2D, i: number, x: number, y: number, R: number): void => {
+    const kd = kind[i];
+    const n = nodes[i];
+    let halfW: number;
+    let top: number;
+    let bottom: number;
+    if (kd <= KIND_TOPIC) {
+      top = y + R + 8;
+      halfW = textWidth(c, kd === KIND_ROOT ? theme.fonts.root : theme.fonts.topic, n.l) / 2;
+      bottom = top + (kd === KIND_ROOT ? LINE_H.root : LINE_H.topic);
+      if (subLabel[i]) {
+        halfW = Math.max(halfW, textWidth(c, theme.fonts.sub, subLabel[i]) / 2);
+        bottom += 1 + LINE_H.sub;
+      }
+    } else {
+      top = y + R + 5;
+      halfW = textWidth(c, kd === KIND_CONCEPT ? theme.fonts.concept : theme.fonts.small, n.l) / 2;
+      bottom = top + (kd === KIND_CONCEPT ? LINE_H.concept : LINE_H.small);
+    }
+    geom[0] = x - halfW - LABEL_PAD;
+    geom[1] = top - LABEL_PAD;
+    geom[2] = x + halfW + LABEL_PAD;
+    geom[3] = bottom + LABEL_PAD;
+  };
+  /** Label alpha of node i at zoom k from the zoom level alone (hover dimming aside): root/topics always 1. */
+  const labelAlpha = (i: number, k: number, showEntities: boolean): number => {
+    const kd = kind[i];
+    if (kd <= KIND_TOPIC) return 1;
+    if (kd === KIND_CONCEPT) return nodeLabelAlpha(rank[i], k);
+    // Entity labels keep the plain L1 ramp, the same as their dots, so a label never shows before its dot.
+    return kd === KIND_ENTITY && showEntities ? nodeLabelAlpha(0, k) : 0;
+  };
+  const hitsReserved = (b: ArrayLike<number>, res: readonly ScreenRect[] | undefined): boolean => {
+    if (!res) return false;
+    for (const r of res) if (b[0] < r.x1 && b[2] > r.x0 && b[1] < r.y1 && b[3] > r.y0) return true;
+    return false;
+  };
+  const sameReserved = (res: readonly ScreenRect[] | undefined): boolean => {
+    const n = res ? Math.min(res.length, MAX_RESERVED) : 0;
+    if (n !== pnRes) return false;
+    for (let j = 0; j < n; j++) {
+      const r = res![j];
+      if (pRes[4 * j] !== r.x0 || pRes[4 * j + 1] !== r.y0 || pRes[4 * j + 2] !== r.x1 || pRes[4 * j + 3] !== r.y1) return false;
+    }
+    return true;
+  };
+  /** True if box `geom` (anchor ax, ay, radius R) comes within the drift/zoom gap of a placed box. */
+  const clashes = (ax: number, ay: number, R: number, gx0: number, gy0: number): boolean => {
+    const x0 = geom[0] - GRID_REACH - PLACE_GAP;
+    const x1 = geom[2] + GRID_REACH + PLACE_GAP;
+    const c0 = Math.max(0, Math.floor((x0 - gx0) / GRID_PX));
+    const c1 = Math.min(gridW - 1, Math.floor((x1 - gx0) / GRID_PX));
+    const r0 = Math.max(0, Math.floor((geom[1] - GRID_REACH - PLACE_GAP - gy0) / GRID_PX));
+    const r1 = Math.min(gridHead.length / gridW - 1, Math.floor((geom[3] + GRID_REACH + PLACE_GAP - gy0) / GRID_PX));
+    for (let row = r0; row <= r1; row++) {
+      for (let col = c0; col <= c1; col++) {
+        for (let e = gridHead[row * gridW + col]; e >= 0; e = entNext[e]) {
+          const p = entBox[e];
+          const mx = PLACE_GAP + PLACE_ZOOM_GAP * Math.abs(ax - panc[3 * p]);
+          const my = PLACE_GAP + PLACE_ZOOM_GAP * (Math.abs(ay - panc[3 * p + 1]) + R + panc[3 * p + 2]);
+          if (geom[0] < pbox[4 * p + 2] + mx && geom[2] + mx > pbox[4 * p] && geom[1] < pbox[4 * p + 3] + my && geom[3] + my > pbox[4 * p + 1]) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const gridAdd = (p: number, gx0: number, gy0: number): void => {
+    const gh = gridHead.length / gridW;
+    const c0 = Math.max(0, Math.floor((pbox[4 * p] - gx0) / GRID_PX));
+    const c1 = Math.min(gridW - 1, Math.floor((pbox[4 * p + 2] - gx0) / GRID_PX));
+    const r0 = Math.max(0, Math.floor((pbox[4 * p + 1] - gy0) / GRID_PX));
+    const r1 = Math.min(gh - 1, Math.floor((pbox[4 * p + 3] - gy0) / GRID_PX));
+    for (let row = r0; row <= r1; row++) {
+      for (let col = c0; col <= c1; col++) {
+        if (nEnt === entNext.length) {
+          const nn = new Int32Array(2 * nEnt);
+          nn.set(entNext);
+          entNext = nn;
+          const nb = new Int32Array(2 * nEnt);
+          nb.set(entBox);
+          entBox = nb;
+        }
+        const cell = row * gridW + col;
+        entBox[nEnt] = p;
+        entNext[nEnt] = gridHead[cell];
+        gridHead[cell] = nEnt++;
+      }
+    }
+  };
+  /**
+   * The placement pass (see the header, step 4): fills `plList` with the
+   * labels to draw, in priority order, for camera `cm` (drift ignored; the
+   * gap covers it). `hi`/`fi` are the hovered and focused node (or -1).
+   */
+  const placeLabels = (c: CanvasRenderingContext2D, cm: Camera, hi: number, fi: number, nb: Set<PageId> | undefined, showEntities: boolean, res: readonly ScreenRect[] | undefined): void => {
+    placements++;
+    const k = cm.k;
+    pK = k;
+    pX = cm.x;
+    pY = cm.y;
+    const rx0 = -PAN_SLACK;
+    const ry0 = -PAN_SLACK;
+    const rx1 = vw + PAN_SLACK;
+    const ry1 = vh + PAN_SLACK;
+    gridW = Math.max(1, Math.ceil((rx1 - rx0) / GRID_PX));
+    const cells = gridW * Math.max(1, Math.ceil((ry1 - ry0) / GRID_PX));
+    if (gridHead.length !== cells) gridHead = new Int32Array(cells);
+    gridHead.fill(-1);
+    nEnt = 0;
+    nPl = 0;
+    const cap = labelCap(rx1 - rx0, ry1 - ry0);
+    // Tiers, lowest priority first so a later (higher) tier overwrites.
+    for (let v = 0; v < labelOrder.length; v++) tier[labelOrder[v]] = TIER_REST;
+    if (fi >= 0) {
+      for (let j = 0; j < ea.length; j++) {
+        if (ea[j] === fi && ok[eb[j]]) tier[eb[j]] = TIER_FOCUS_NB;
+        else if (eb[j] === fi && ok[ea[j]]) tier[ea[j]] = TIER_FOCUS_NB;
+      }
+    }
+    if (hi >= 0 && nb) {
+      for (const id of nb) {
+        const j = indexOf.get(id);
+        if (j !== undefined) tier[j] = TIER_HOVER_NB;
+      }
+    }
+    if (fi >= 0) tier[fi] = TIER_FOCUS;
+    if (hi >= 0) tier[hi] = TIER_HOVER;
+    // While hovering, only the hovered node and its neighbours are labelled.
+    const lastTier = hi >= 0 ? TIER_HOVER_NB : TIER_REST;
+    const firstTier = hi >= 0 || fi >= 0 ? TIER_HOVER : TIER_REST;
+    for (let t = firstTier; t <= lastTier && nPl < cap; t++) {
+      for (let v = 0; v < labelOrder.length && nPl < cap; v++) {
+        const i = labelOrder[v];
+        if (tier[i] !== t || !ok[i] || labelAlpha(i, k, showEntities) < 0.01) continue;
+        const n = nodes[i];
+        const ax = (n.x - pX) * k;
+        const ay = (n.y - pY) * k;
+        const R = screenRadius(n, k);
+        labelGeom(c, i, ax, ay, R);
+        if (geom[2] < rx0 || geom[0] > rx1 || geom[3] < ry0 || geom[1] > ry1) continue;
+        if (hitsReserved(geom, res) || clashes(ax, ay, R, rx0, ry0)) continue;
+        const p = nPl++;
+        plList[p] = i;
+        pbox.set(geom, 4 * p);
+        panc[3 * p] = ax;
+        panc[3 * p + 1] = ay;
+        panc[3 * p + 2] = R;
+        gridAdd(p, rx0, ry0);
+      }
+    }
+    pHover = hi;
+    pFocus = fi;
+    pNb = nb ? nb.size : -1;
+    pnRes = res ? Math.min(res.length, MAX_RESERVED) : 0;
+    for (let j = 0; j < pnRes; j++) {
+      const r = res![j];
+      pRes[4 * j] = r.x0;
+      pRes[4 * j + 1] = r.y0;
+      pRes[4 * j + 2] = r.x1;
+      pRes[4 * j + 3] = r.y1;
+    }
+    pValid = true;
+  };
+  /** Whether the cached placement still holds for camera `cm` (see the header, step 4). */
+  const placementHolds = (cm: Camera, hi: number, fi: number, nb: Set<PageId> | undefined, okHash: number, res: readonly ScreenRect[] | undefined): boolean => {
+    if (!pValid || okHash !== pOk || hi !== pHover || fi !== pFocus || (nb ? nb.size : -1) !== pNb) return false;
+    if (Math.abs(cm.k / pK - 1) > PLACE_ZOOM || !sameReserved(res)) return false;
+    // The current viewport, in placement screen coordinates, must stay inside the slack region.
+    const x0 = (cm.x - pX) * pK;
+    const y0 = (cm.y - pY) * pK;
+    const x1 = (cm.x + vw / cm.k - pX) * pK;
+    const y1 = (cm.y + vh / cm.k - pY) * pK;
+    return x0 >= -PAN_SLACK && y0 >= -PAN_SLACK && x1 <= vw + PAN_SLACK && y1 <= vh + PAN_SLACK;
+  };
+
   const dim = new Float64Array(N);
   const MAX_PILLS = 64;
   const boxes = new Float64Array(4 * MAX_PILLS);
@@ -957,7 +1228,12 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     const showEntities = st.showEntities === true;
     lodSource = a.sourceDot + a.sourceCard;
     lodEntity = showEntities ? l1 : 0;
-    for (let i = 0; i < N; i++) ok[i] = st.visible.has(nodes[i].id) && (kind[i] !== KIND_ENTITY || showEntities) ? 1 : 0;
+    // okHash fingerprints the drawable set, so the label placement notices a filter change even when `visible` is the same Set mutated in place.
+    let okHash = 0x811c9dc5;
+    for (let i = 0; i < N; i++) {
+      ok[i] = st.visible.has(nodes[i].id) && (kind[i] !== KIND_ENTITY || showEntities) ? 1 : 0;
+      if (ok[i]) okHash = Math.imul(okHash ^ i, 0x01000193);
+    }
     const hi = st.hover !== undefined ? indexOf.get(st.hover) ?? -1 : -1;
     const nb = st.neighbors;
 
@@ -1122,47 +1398,39 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       spriteDpr = dpr;
     }
     spriteBudget = LABEL_SPRITES_PER_FRAME;
-    const addBox = (i: number, halfW: number, y0: number, y1: number): void => {
-      const b = 4 * nLabel;
-      lbox[b] = pos[2 * i] - halfW - LABEL_PAD;
-      lbox[b + 1] = y0 - LABEL_PAD;
-      lbox[b + 2] = pos[2 * i] + halfW + LABEL_PAD;
-      lbox[b + 3] = y1 + LABEL_PAD;
-      lboxNode[nLabel++] = i;
-    };
+    const fi = st.focus !== undefined ? indexOf.get(st.focus) ?? -1 : -1;
+    const res = st.reserved;
+    if (!placementHolds(cam, hi, fi, nb, okHash, res)) {
+      placeLabels(c, cam, hi, fi, nb, showEntities, res);
+      pOk = okHash;
+    }
+    // Draw the kept labels that are on screen this frame, in priority order, up to the cap; reserved rects are re-checked since a pan may slide a label under the panel.
     nLabel = 0;
-    for (let v = nVis - 1; v >= 0; v--) {
-      const i = order[v];
-      const kd = kind[i];
-      const n = nodes[i];
+    let hoverDrawn = false;
+    const cap = labelCap(vw, vh);
+    const accent = theme.tones[0].solid;
+    for (let p = 0; p < nPl && nLabel < cap; p++) {
+      const i = plList[p];
+      if (onScreen[i] !== frame) continue;
+      const alpha = labelAlpha(i, k, showEntities) * dim[i];
+      if (alpha < 0.01) continue;
       const x = pos[2 * i];
       const y = pos[2 * i + 1];
-      const R = rad[i];
+      labelGeom(c, i, x, y, rad[i]);
+      if (geom[2] < 0 || geom[0] > vw || geom[3] < 0 || geom[1] > vh || hitsReserved(geom, res)) continue;
+      const kd = kind[i];
+      const n = nodes[i];
+      c.globalAlpha = alpha;
       if (kd <= KIND_TOPIC) {
-        c.globalAlpha = a.topicLabel * dim[i];
-        const accent = theme.tones[0].solid;
-        const nameFont = kd === KIND_ROOT ? theme.fonts.root : theme.fonts.topic;
-        const nameLineH = kd === KIND_ROOT ? LINE_H.root : LINE_H.topic;
-        let sub = y + R + 8;
-        drawLabel(c, nameFont, accent, n.l, x, sub, false);
-        let w = textWidth(c, nameFont, n.l);
-        const top = sub;
-        sub += nameLineH + 1;
-        let bottom = top + nameLineH;
-        if (subLabel[i]) {
-          drawLabel(c, theme.fonts.sub, theme.muted, subLabel[i], x, sub, false);
-          w = Math.max(w, textWidth(c, theme.fonts.sub, subLabel[i]));
-          bottom = sub + LINE_H.sub;
-        }
-        addBox(i, w / 2, top, bottom);
-      } else if (kd === KIND_CONCEPT || kd === KIND_ENTITY) {
-        const alpha = (kd === KIND_CONCEPT ? l1 : lodEntity) * dim[i];
-        if (alpha < 0.01) continue;
-        c.globalAlpha = alpha;
-        const f = kd === KIND_CONCEPT ? theme.fonts.concept : theme.fonts.small;
-        drawLabel(c, f, kd === KIND_CONCEPT ? theme.ink : theme.muted, n.l, x, y + R + 5, false);
-        addBox(i, textWidth(c, f, n.l) / 2, y + R + 5, y + R + 5 + (kd === KIND_CONCEPT ? LINE_H.concept : LINE_H.small));
+        const top = y + rad[i] + 8;
+        drawLabel(c, kd === KIND_ROOT ? theme.fonts.root : theme.fonts.topic, accent, n.l, x, top);
+        if (subLabel[i]) drawLabel(c, theme.fonts.sub, theme.muted, subLabel[i], x, top + (kd === KIND_ROOT ? LINE_H.root : LINE_H.topic) + 1);
+      } else {
+        drawLabel(c, kd === KIND_CONCEPT ? theme.fonts.concept : theme.fonts.small, kd === KIND_CONCEPT ? theme.ink : theme.muted, n.l, x, y + rad[i] + 5);
       }
+      lbox.set(geom, 4 * nLabel);
+      lboxNode[nLabel++] = i;
+      if (i === hi) hoverDrawn = true;
     }
 
     // 4c. Relation labels on the hovered node's edges.
@@ -1221,17 +1489,16 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
     }
 
     // Keep the hovered node's own label on top of the relation pills.
-    if (nHl > 0 && hi >= 0 && onScreen[hi] === frame && kind[hi] !== KIND_SOURCE) {
+    if (nHl > 0 && hoverDrawn) {
       const kd = kind[hi];
-      c.globalAlpha = 1;
+      c.globalAlpha = labelAlpha(hi, k, showEntities);
       const f = kd === KIND_ROOT ? theme.fonts.root : kd === KIND_TOPIC ? theme.fonts.topic : kd === KIND_CONCEPT ? theme.fonts.concept : theme.fonts.small;
       const colour = kd <= KIND_TOPIC ? theme.tones[0].solid : kd === KIND_CONCEPT ? theme.ink : theme.muted;
       const y = pos[2 * hi + 1];
-      drawLabel(c, f, colour, nodes[hi].l, pos[2 * hi], kd <= KIND_TOPIC ? y + rad[hi] + 8 : y + rad[hi] + 5, false);
+      drawLabel(c, f, colour, nodes[hi].l, pos[2 * hi], kd <= KIND_TOPIC ? y + rad[hi] + 8 : y + rad[hi] + 5);
     }
 
     // 4d. Focus ring.
-    const fi = st.focus !== undefined ? indexOf.get(st.focus) ?? -1 : -1;
     if (fi >= 0 && onScreen[fi] === frame) {
       const x = pos[2 * fi];
       const y = pos[2 * fi + 1];
@@ -1262,6 +1529,7 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       canvas.width = Math.max(1, Math.round(vw * dpr));
       canvas.height = Math.max(1, Math.round(vh * dpr));
       curFont = '';
+      pValid = false;
       if (canvas.style) {
         canvas.style.width = `${vw}px`;
         canvas.style.height = `${vh}px`;
@@ -1281,6 +1549,10 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       cards.fill(undefined);
       cardShadowDpr = 0;
       curFont = '';
+      pValid = false;
+    },
+    labelStats() {
+      return { placements, placed: nPl };
     },
   };
 }

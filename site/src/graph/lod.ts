@@ -5,7 +5,8 @@
  *
  * - L0 (k < L1_AT): root and topic droplets with labels; concepts are
  *   unlabelled droplets; sources hidden.
- * - L1 (L1_AT ≤ k < L2_AT): concept labels; sources as type-coloured dots.
+ * - L1 (L1_AT ≤ k < L2_AT): concept labels (the more important ones fade
+ *   in a little earlier, `nodeLabelAlpha`); sources as type-coloured dots.
  * - L2 (k ≥ L2_AT): sources as fixed-size screen-space cards.
  */
 import type { GNode } from './build';
@@ -40,6 +41,26 @@ export function lodAlpha(k: number): LodAlpha {
   const l1 = ramp(L1_AT, k);
   const l2 = ramp(L2_AT, k);
   return { topicLabel: 1, conceptDot: 1, conceptLabel: l1, sourceDot: l1 * (1 - l2), sourceCard: l2 };
+}
+
+/**
+ * Per-node label fade-in (polish G5, Obsidian's "text fade threshold
+ * considers node size"): a concept label with importance rank `q`
+ * (0 = least, 1 = most important concept; see render.ts) fades
+ * in around `L1_AT · (1 − LABEL_FADE_SPAN · q)`, so big hubs are named
+ * first while zooming in. With span 0.3 the earliest band edge is
+ * 0.6 · 0.7 · 0.85 ≈ 0.357, still above LEVEL_SCALE[0]: L0 keeps no
+ * concept labels.
+ */
+export const LABEL_FADE_SPAN = 0.3;
+
+export function labelFadeAt(q: number): number {
+  return L1_AT * (1 - LABEL_FADE_SPAN * Math.min(1, Math.max(0, q)));
+}
+
+/** Label alpha of a concept with importance rank `q` at zoom `k`; `q = 0` equals `lodAlpha(k).conceptLabel`. */
+export function nodeLabelAlpha(q: number, k: number): number {
+  return ramp(labelFadeAt(q), k);
 }
 
 /**

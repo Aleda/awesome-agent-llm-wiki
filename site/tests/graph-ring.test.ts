@@ -187,6 +187,23 @@ describe('initialCamera reads the ring (polish G4, ruling items 2 and 3)', () =>
   });
 });
 
+describe('label density at the initial camera (polish G5, carried ruling R44)', () => {
+  test.each([4, 8, 16])('%i topics on 375×667: no two drawn label boxes overlap, and the root keeps its label', (n) => {
+    const g = ringGraph(n);
+    const view = { w: 375, h: 667 };
+    const cam = initialCamera({ ...view, top: TOP }, maxTopicR(g), [0, 0], g.ring);
+    const r = createRenderer(fakeCanvas(), g);
+    r.resize(view.w, view.h, 1);
+    for (const [time, reducedMotion] of [[0, true], [1234, false], [5678, false]] as const) {
+      r.draw(cam, { visible: new Set(g.nodes.map((x) => x.id)), reducedMotion, time, reserved: [{ x0: 0, y0: 0, x1: view.w, y1: TOP }] });
+      const boxes = r.labelBoxes();
+      expect(boxes.map((b) => b.id)).toContain(g.nodes.find(isRootNode)!.id);
+      for (let p = 0; p < boxes.length; p++)
+        for (let q = p + 1; q < boxes.length; q++) expect(overlap(boxes[p], boxes[q]), `${boxes[p].id} vs ${boxes[q].id}`).toBe(false);
+    }
+  });
+});
+
 describe('adding a topic re-places the ring and releases moved topics\' concepts (polish G4)', () => {
   test('4 → 5 topics: topics re-spaced evenly; concepts of moved topics get the low-alpha pass, others stay pinned', () => {
     const before = buildGraph(topicsIndex(4), {});

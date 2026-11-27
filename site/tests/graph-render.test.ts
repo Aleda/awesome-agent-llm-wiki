@@ -468,7 +468,9 @@ describe('renderer', () => {
     const isolated = labelCalls.find((c) => c.args[0] === g.nodes.find((n) => n.id === 'wiki/concepts/isolated-idea')!.l);
     const hovered = labelCalls.find((c) => c.args[0] === concept.l);
     expect(hovered!.alpha).toBeCloseTo(1);
-    expect(isolated!.alpha).toBeLessThanOrEqual(0.15 + 1e-9);
+    // Polish G5: labels of non-neighbours are suppressed while hovering, not just dimmed.
+    expect(isolated).toBeUndefined();
+    expect(r.labelBoxes().map((b) => b.id)).not.toContain('wiki/concepts/isolated-idea');
     expect(labelCalls.some((c) => Object.values(REL_LABEL).includes(String(c.args[0])))).toBe(true);
   });
 
@@ -480,7 +482,9 @@ describe('renderer', () => {
     const cam0 = { x: -1280 / 2 / 0.24, y: -720 / 2 / 0.24, k: 0.24 };
     r.draw(cam0, stateOf({ hover: topic.id, neighbors: new Set(['wiki/topics/agent', 'wiki/concepts/context-compaction', 'wiki/concepts/isolated-idea']) }));
     const boxes = r.labelBoxes();
-    expect(boxes.map((b) => b.id)).toEqual(expect.arrayContaining(['wiki/topics/agent', 'wiki/topics/context', 'wiki/topics/memory']));
+    expect(boxes.map((b) => b.id)).toEqual(expect.arrayContaining(['wiki/topics/agent', 'wiki/topics/context']));
+    // Polish G5: while hovering, a non-neighbour (memory) is not labelled.
+    expect(boxes.map((b) => b.id)).not.toContain('wiki/topics/memory');
     for (const b of boxes) expect(b.x1 > b.x0 && b.y1 > b.y0).toBe(true);
     const rel = new Set(Object.values(REL_LABEL));
     const pills = calls.filter((c) => c.m === 'fillText' && rel.has(String(c.args[0])));
@@ -819,6 +823,58 @@ describe('renderer', () => {
           }
         });
       }
+    });
+
+    test('label sprites are rebuilt after refreshTheme and after a DPR change, not otherwise (polish G5)', () => {
+      withSprites((sprites) => {
+        const labelSprites = () => sprites.filter((s) => s.calls.some((c) => c.m === 'fillText')).length;
+        const { canvas } = recordingCanvas();
+        const r = createRenderer(canvas, big);
+        r.resize(1440, 900, 2);
+        const root = big.nodes.find((n) => n.root)!;
+        const st = bigState({ visible: new Set([root.id]) });
+        const cam = camAt(1);
+        r.draw(cam, st);
+        const first = labelSprites();
+        expect(first).toBe(2); // name line + "N 份素材"
+        r.draw(cam, { ...st, time: 5000 });
+        expect(labelSprites()).toBe(first);
+        r.refreshTheme();
+        r.draw(cam, st);
+        expect(labelSprites()).toBe(2 * first);
+        r.resize(1440, 900, 1.5);
+        r.draw(cam, st);
+        expect(labelSprites()).toBe(3 * first);
+        r.resize(1440, 900, 1.5);
+        r.draw(cam, st);
+        expect(labelSprites()).toBe(3 * first);
+      });
+    });
+
+    test('the direct-draw fallback puts the text on the same device pixel as its sprite (no half-pixel jump, polish G5)', () => {
+      const root = big.nodes.find((n) => n.root)!;
+      const cam = { x: root.x - 720 / 1 + 0.37, y: root.y - 450 + 0.29, k: 1 };
+      const st = bigState({ visible: new Set([root.id]), reducedMotion: true });
+      const dpr = 1.5;
+      const direct = recordingCanvas();
+      const rd = createRenderer(direct.canvas, big);
+      rd.resize(1440, 900, dpr);
+      rd.draw(cam, st);
+      const text = direct.calls.find((c) => c.m === 'fillText' && c.args[0] === root.l)!;
+      withSprites((sprites) => {
+        const sp = recordingCanvas();
+        const rs = createRenderer(sp.canvas, big);
+        rs.resize(1440, 900, dpr);
+        rs.draw(cam, st);
+        const spriteCv = sprites.find((s) => s.calls.some((c) => c.m === 'fillText' && c.args[0] === root.l))!;
+        const inner = spriteCv.calls.find((c) => c.m === 'fillText')!;
+        const img = sp.calls.find((c) => c.m === 'drawImage' && c.args[0] === spriteCv.canvas)!;
+        // Same text origin: sprite top-left + the text's offset inside the sprite.
+        expect(Number(text.args[1])).toBeCloseTo(Number(img.args[1]) + Number(inner.args[1]), 9);
+        expect(Number(text.args[2])).toBeCloseTo(Number(img.args[2]) + Number(inner.args[2]), 9);
+        // And that origin sits on a device pixel.
+        expect(Number(img.args[1]) * dpr).toBeCloseTo(Math.round(Number(img.args[1]) * dpr), 9);
+      });
     });
 
     test('label sprites are built at most LABEL_SPRITES_PER_FRAME per frame', () => {

@@ -45,6 +45,18 @@ test('a shared #node=&z= link opens focused at that level with the panel', async
   await expect(panel.locator('.graph-panel__item')).toHaveCount(2);
   // Insight from the lazily fetched preview JSON.
   await expect(panel).toContainText('每 8 轮对话压缩一次上下文');
+  // Polish G5: no node label is drawn under the open panel or the top bar.
+  await page.waitForTimeout(300); // panel slide-in, and a frame after its content settled
+  const { boxes, rect, top } = await page.evaluate(() => {
+    const d = (document.getElementById('graph-app') as unknown as { graphDebug: Debug }).graphDebug;
+    const p = document.querySelector<HTMLElement>('.graph-panel')!;
+    return { boxes: d.labelBoxes(), top: d.barBottom(), rect: { x0: p.offsetLeft, y0: p.offsetTop, x1: p.offsetLeft + p.offsetWidth, y1: p.offsetTop + p.offsetHeight } };
+  });
+  expect(boxes.length).toBeGreaterThan(0);
+  for (const b of boxes) {
+    expect(b.x0 < rect.x1 && rect.x0 < b.x1 && b.y0 < rect.y1 && rect.y0 < b.y1, `${b.id} under the panel`).toBe(false);
+    expect(b.y0, `${b.id} under the bar`).toBeGreaterThanOrEqual(top);
+  }
 });
 
 test('an unknown node in the hash falls back to L0 without console errors', async ({ page }) => {

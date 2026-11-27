@@ -78,6 +78,14 @@ export interface GNode {
    * index lookups.
    */
   n?: number;
+  /**
+   * Label importance (polish G5), omitted when 0: the root 9999, a topic
+   * 9000 + min(999, n), so every topic outranks every concept; a concept
+   * its edge count plus its source count; sources and entities their edge
+   * count. render.ts places labels in this order and fades the more
+   * important ones in at a lower zoom. Never in graph-positions.json.
+   */
+  w?: number;
   x: number;
   y: number;
   r: number;
@@ -110,6 +118,9 @@ const RADIUS: Record<PageType, number> = {
   raw: 0, // raw pages are never graph nodes
 };
 const ROOT_RADIUS = 60;
+/** Label importance (`GNode.w`, polish G5): the root, then topics from this base up; everything else stays below it. */
+const IMPORTANCE_ROOT = 9999;
+const IMPORTANCE_TOPIC = 9000;
 /** Smallest topic ring radius; also the distance of the weak root pull on a topicless concept. */
 const MIN_TOPIC_RING = 1000;
 /**
@@ -595,17 +606,28 @@ export function buildGraph(
   }
 
   const sourceCount = nodes.filter((n) => SOURCE_TYPES.has(n.t)).length;
+  const degree = new Array<number>(nodes.length).fill(0);
+  for (const e of edges) {
+    degree[e.a]++;
+    degree[e.b]++;
+  }
 
   // Strip simulation-internal fields (index/vx/vy/fx/fy) from the output nodes.
-  const outNodes: GNode[] = nodes.map((n) => {
+  const outNodes: GNode[] = nodes.map((n, i) => {
     const out: GNode = { id: n.id, t: n.t, l: n.l, s: n.s, tp: n.tp, x: n.x, y: n.y, r: n.r };
     if (n.id === rootId) out.root = true;
     if (n.d !== undefined) out.d = n.d;
     if (n.o !== undefined) out.o = n.o;
+    let w = degree[i];
     if (n.t === 'topic') {
       const count = n.id === rootId ? sourceCount : topicSourceIds(n.id, idx).size;
       if (count > 0) out.n = count;
+      w = n.id === rootId ? IMPORTANCE_ROOT : IMPORTANCE_TOPIC + Math.min(999, count);
+    } else if (n.t === 'concept') {
+      w += conceptSourceCount(n.id, idx);
     }
+    if (n.t !== 'topic') w = Math.min(w, IMPORTANCE_TOPIC - 1);
+    if (w > 0) out.w = w;
     return out;
   });
 

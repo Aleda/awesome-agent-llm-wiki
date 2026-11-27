@@ -24,7 +24,7 @@ import { BASE, toRoute } from '../lib/routes';
 import { TYPE_LABEL } from '../lib/labels';
 import { type Camera, flyTo, frameCluster, initialCamera, screenToWorld, worldToScreen, zoomAt, zoomFloor } from './camera';
 import { LEVEL_SCALE, isRootNode, levelOf } from './lod';
-import { buildQuadtree, createLoop, createRenderer, type Renderer, type ViewState } from './render';
+import { buildQuadtree, createLoop, createRenderer, type Renderer, type ScreenRect, type ViewState } from './render';
 import { clickAction, frameMembers, hitTest, isSource, neighbors, relatedSources } from './interaction';
 import { type GraphView, decodeView, encodeView } from './hash';
 import { searchNodes } from './search';
@@ -159,7 +159,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
 }
 
 /** Side preview panel (bottom sheet on narrow screens). All data goes in via textContent. */
-function createPanel(root: HTMLElement, data: GraphData, onClose: () => void) {
+function createPanel(root: HTMLElement, data: GraphData, onClose: () => void, onToggle: () => void) {
   const panel = root.querySelector<HTMLElement>('.graph-panel')!;
   const type = panel.querySelector<HTMLElement>('.graph-panel__type')!;
   const title = panel.querySelector<HTMLElement>('.graph-panel__title')!;
@@ -209,15 +209,23 @@ function createPanel(root: HTMLElement, data: GraphData, onClose: () => void) {
       panel.scrollTop = 0;
       panel.dataset.open = '';
       panel.setAttribute('aria-hidden', 'false');
+      onToggle();
     },
     hide(): void {
       token++;
       delete panel.dataset.open;
       panel.setAttribute('aria-hidden', 'true');
+      onToggle();
     },
     get isOpen(): boolean {
       return panel.dataset.open !== undefined;
     },
+    /** The open panel's box in canvas CSS px (its resting place, ignoring the slide-in transform), or null when closed. */
+    rect(): ScreenRect | null {
+      if (panel.dataset.open === undefined) return null;
+      return { x0: panel.offsetLeft, y0: panel.offsetTop, x1: panel.offsetLeft + panel.offsetWidth, y1: panel.offsetTop + panel.offsetHeight };
+    },
+    element: panel,
     /** Viewport area left uncovered by the open panel, for centring a focused node. */
     freeArea(w: number, h: number): { w: number; h: number } {
       if (panel.dataset.open === undefined) return { w, h };
@@ -264,13 +272,23 @@ export async function initGraph(root: HTMLElement): Promise<void> {
     dirty = true;
   });
 
-  const panel = createPanel(root, data, () => clearFocus());
+  const panel = createPanel(root, data, () => clearFocus(), () => updateReserved());
 
   let filters: Filters = { types: new Set(DEFAULT_FILTERS.types), rels: new Set(DEFAULT_FILTERS.rels), entities: DEFAULT_FILTERS.entities };
 
   let vw = Math.max(1, root.clientWidth || window.innerWidth);
   let vh = Math.max(1, root.clientHeight || window.innerHeight);
   const barH = (): number => (bar ? bar.offsetTop + bar.offsetHeight : 0);
+  /** Screen areas no node label may cover (polish G5): the strip down to the top bar's bottom, and the open preview panel. */
+  function updateReserved(): void {
+    const res: ScreenRect[] = [];
+    const top = barH();
+    if (top > 0) res.push({ x0: 0, y0: 0, x1: vw, y1: top });
+    const p = panel.rect();
+    if (p) res.push(p);
+    state.reserved = res;
+    dirty = true;
+  }
 
   const maxTopicR = data.nodes.reduce((m, n) => (n.t === 'topic' && !isRootNode(n) ? Math.max(m, n.r) : m), 0);
   const ring = typeof data.ring === 'number' && data.ring > 0 ? data.ring : undefined;
@@ -839,11 +857,16 @@ export async function initGraph(root: HTMLElement): Promise<void> {
     vh = h;
     r.resize(w, h, window.devicePixelRatio || 1);
     cam = wasInitial ? initialCam() : { x: cx - w / (2 * cam.k), y: cy - h / (2 * cam.k), k: cam.k };
-    dirty = true;
+    updateReserved();
     setLevel();
   };
-  if (typeof ResizeObserver === 'function') new ResizeObserver(applySize).observe(root);
-  else window.addEventListener('resize', applySize);
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(applySize).observe(root);
+    // The panel grows as its related list loads, and the bar can wrap: keep the reserved rects current.
+    const ro = new ResizeObserver(() => updateReserved());
+    ro.observe(panel.element);
+    if (bar) ro.observe(bar);
+  } else window.addEventListener('resize', applySize);
   // DPR changes (browser zoom, moving to another monitor) do not resize the element.
   const watchDpr = (): void => {
     const mq = media(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
@@ -857,6 +880,7 @@ export async function initGraph(root: HTMLElement): Promise<void> {
   vw = Math.max(1, root.clientWidth);
   vh = Math.max(1, root.clientHeight);
   r.resize(vw, vh, window.devicePixelRatio || 1);
+  updateReserved();
   const first = decodeView(location.hash, ids);
   goTo(first, 0);
   if (first.node === undefined && location.hash !== '') history.replaceState(history.state, '', base());
