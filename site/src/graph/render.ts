@@ -1168,7 +1168,7 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
    * fully inside the viewport by DRIFT_AMP (a kept topic label is never cut
    * off at the edge). Shifts move the label centre by up to half its width
    * (so it still overlaps its droplet's column), clamped inside the
-   * viewport.
+   * viewport; a shift that clamps to 0 is no spot.
    */
   const labelSpot = (c: CanvasRenderingContext2D, i: number, spot: number, ax: number, ay: number, R: number): boolean => {
     const m = DRIFT_AMP;
@@ -1183,7 +1183,8 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       let s = spot < 4 ? (geom[0] < m ? m - geom[0] : geom[2] > vw - m ? vw - m - geom[2] : inward * half) : -inward * half;
       s = Math.max(-half, Math.min(half, s));
       if (onView) s = Math.max(m - geom[0], Math.min(vw - m - geom[2], s));
-      if (Math.abs(s) < 1) return false;
+      // No shift left: the same box as the unshifted spot. A sub-px shift is kept: it can be what un-cuts a label.
+      if (s === 0) return false;
       lShift[i] = s;
       labelGeom(c, i, ax, ay, R);
     }

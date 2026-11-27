@@ -48,9 +48,9 @@ function ringGraph(n: number): GraphData {
   return g;
 }
 
-/** Glyph width as a fraction of the font px: 1 for every glyph (CJK-width worst case), or Latin 0.5 for ASCII (Chromium system-ui 600 18px "Continual Learning" measures 158 px = 0.49 per glyph). */
+/** Glyph width as a fraction of the font px: 1 for every glyph (CJK-width worst case), or `em` for ASCII (Chromium system-ui 600 18px "Continual Learning" measures 158 px = 0.49 em per glyph). */
 const CJK_WIDTH = (): number => 1;
-const LATIN_WIDTH = (ch: string): number => (ch.charCodeAt(0) < 128 ? 0.5 : 1);
+const latinWidth = (em: number) => (ch: string): number => (ch.charCodeAt(0) < 128 ? em : 1);
 
 /** A 2D context stand-in: no-op drawing, `measureText` = Σ glyph width × the current font's px size (CJK-width worst case by default). */
 function fakeCanvas(glyph: (ch: string) => number = CJK_WIDTH): HTMLCanvasElement {
@@ -236,24 +236,22 @@ describe('every topic label drawn at the initial view on phones (final fix F2, r
     };
   };
 
-  test.each([
-    [375, 667],
-    [390, 844],
-    [844, 390],
-  ])('%i×%i: all five root/topic labels are drawn, none overlap, all inside the viewport below the bar', (w, h) => {
+  // Latin glyph widths around Chromium's 0.49 em, and bar heights 52 and 54 (the real bar measures 54 px), so a label that lands a fraction of a px over the edge is covered.
+  const CASES = [375, 390, 844].flatMap((w) => [0.45, 0.49, 0.5, 0.55].flatMap((em) => [52, 54].map((top) => [w, w === 375 ? 667 : w === 390 ? 844 : 390, em, top] as const)));
+  test.each(CASES)('%i×%i, ASCII %f em, bar %i px: all five root/topic labels are drawn, none overlap, all inside the viewport below the bar', (w, h, em, top) => {
     const g = realShaped();
-    const cam = initialCamera({ w, h, top: TOP }, 44, [0, 0], g.ring);
-    const r = createRenderer(fakeCanvas(LATIN_WIDTH), g);
+    const cam = initialCamera({ w, h, top }, 44, [0, 0], g.ring);
+    const r = createRenderer(fakeCanvas(latinWidth(em)), g);
     r.resize(w, h, 1);
     for (const [time, reducedMotion] of [[0, true], [1234, false], [5678, false]] as const) {
-      r.draw(cam, { visible: new Set(g.nodes.map((x) => x.id)), reducedMotion, time, reserved: [{ x0: 0, y0: 0, x1: w, y1: TOP }] });
+      r.draw(cam, { visible: new Set(g.nodes.map((x) => x.id)), reducedMotion, time, reserved: [{ x0: 0, y0: 0, x1: w, y1: top }] });
       const boxes = r.labelBoxes();
       expect(boxes.map((b) => b.id).sort()).toEqual(g.nodes.map((x) => x.id).sort());
       for (let p = 0; p < boxes.length; p++) {
         const b = boxes[p];
         expect(b.x0, b.id).toBeGreaterThanOrEqual(0);
         expect(b.x1, b.id).toBeLessThanOrEqual(w);
-        expect(b.y0, b.id).toBeGreaterThanOrEqual(TOP);
+        expect(b.y0, b.id).toBeGreaterThanOrEqual(top);
         expect(b.y1, b.id).toBeLessThanOrEqual(h);
         for (let q = p + 1; q < boxes.length; q++) expect(overlap(b, boxes[q]), `${b.id} vs ${boxes[q].id}`).toBe(false);
       }
