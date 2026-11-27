@@ -45,17 +45,23 @@ test('a shared #node=&z= link opens focused at that level with the panel', async
   await expect(panel.locator('.graph-panel__item')).toHaveCount(2);
   // Insight from the lazily fetched preview JSON.
   await expect(panel).toContainText('每 8 轮对话压缩一次上下文');
-  // Polish G5: no node label is drawn under the open panel or the top bar.
+  // Polish G5: no node label is drawn under the open panel or the top bar's pieces (final fix F5: brand, search box, actions).
   await page.waitForTimeout(300); // panel slide-in, and a frame after its content settled
-  const { boxes, rect, top } = await page.evaluate(() => {
+  const { boxes, rect, pieces } = await page.evaluate(() => {
     const d = (document.getElementById('graph-app') as unknown as { graphDebug: Debug }).graphDebug;
     const p = document.querySelector<HTMLElement>('.graph-panel')!;
-    return { boxes: d.labelBoxes(), top: d.barBottom(), rect: { x0: p.offsetLeft, y0: p.offsetTop, x1: p.offsetLeft + p.offsetWidth, y1: p.offsetTop + p.offsetHeight } };
+    const o = document.getElementById('graph-app')!.getBoundingClientRect();
+    const pieces = [...document.querySelectorAll<HTMLElement>('.graph-brand, .graph-search, .graph-bar__actions')]
+      .map((el) => el.getBoundingClientRect())
+      .map((b) => ({ x0: b.left - o.left, y0: b.top - o.top, x1: b.right - o.left, y1: b.bottom - o.top }));
+    return { boxes: d.labelBoxes(), pieces, rect: { x0: p.offsetLeft, y0: p.offsetTop, x1: p.offsetLeft + p.offsetWidth, y1: p.offsetTop + p.offsetHeight } };
   });
   expect(boxes.length).toBeGreaterThan(0);
+  expect(pieces).toHaveLength(3);
+  const hits = (b: Box, r: { x0: number; y0: number; x1: number; y1: number }) => b.x0 < r.x1 && r.x0 < b.x1 && b.y0 < r.y1 && r.y0 < b.y1;
   for (const b of boxes) {
-    expect(b.x0 < rect.x1 && rect.x0 < b.x1 && b.y0 < rect.y1 && rect.y0 < b.y1, `${b.id} under the panel`).toBe(false);
-    expect(b.y0, `${b.id} under the bar`).toBeGreaterThanOrEqual(top);
+    expect(hits(b, rect), `${b.id} under the panel`).toBe(false);
+    for (const q of pieces) expect(hits(b, q), `${b.id} under the bar`).toBe(false);
   }
 });
 

@@ -234,6 +234,27 @@ function createPanel(root: HTMLElement, data: GraphData, onClose: () => void, on
   };
 }
 
+/** The top bar's visible pieces: brand, the search box (not its flex wrapper) and the action buttons. */
+const BAR_PIECES = '.graph-brand, .graph-search, .graph-bar__actions';
+
+/**
+ * Screen rects of the top bar's visible pieces in `root`'s CSS px (final
+ * fix F5): labels may use the empty strip between them. Zero-size
+ * (hidden) pieces are skipped. Falls back to the bar's own box if it has
+ * none of the pieces.
+ */
+export function barRects(bar: HTMLElement, root: HTMLElement): ScreenRect[] {
+  const o = root.getBoundingClientRect();
+  const out: ScreenRect[] = [];
+  const pieces = bar.querySelectorAll<HTMLElement>(BAR_PIECES);
+  for (const el of pieces.length > 0 ? Array.from(pieces) : [bar]) {
+    const b = el.getBoundingClientRect();
+    if (b.width <= 0 || b.height <= 0) continue;
+    out.push({ x0: b.left - o.left, y0: b.top - o.top, x1: b.right - o.left, y1: b.bottom - o.top });
+  }
+  return out;
+}
+
 export async function initGraph(root: HTMLElement): Promise<void> {
   const canvas = root.querySelector<HTMLCanvasElement>('canvas.graph-canvas');
   const status = root.querySelector<HTMLElement>('.graph-status');
@@ -279,11 +300,9 @@ export async function initGraph(root: HTMLElement): Promise<void> {
   let vw = Math.max(1, root.clientWidth || window.innerWidth);
   let vh = Math.max(1, root.clientHeight || window.innerHeight);
   const barH = (): number => (bar ? bar.offsetTop + bar.offsetHeight : 0);
-  /** Screen areas no node label may cover (polish G5): the strip down to the top bar's bottom, and the open preview panel. */
+  /** Screen areas no node label may cover (polish G5): the top bar's visible pieces (final fix F5: not the empty strip between them), and the open preview panel. */
   function updateReserved(): void {
-    const res: ScreenRect[] = [];
-    const top = barH();
-    if (top > 0) res.push({ x0: 0, y0: 0, x1: vw, y1: top });
+    const res: ScreenRect[] = bar ? barRects(bar, root) : [];
     const p = panel.rect();
     if (p) res.push(p);
     state.reserved = res;
@@ -865,7 +884,11 @@ export async function initGraph(root: HTMLElement): Promise<void> {
     // The panel grows as its related list loads, and the bar can wrap: keep the reserved rects current.
     const ro = new ResizeObserver(() => updateReserved());
     ro.observe(panel.element);
-    if (bar) ro.observe(bar);
+    if (bar) {
+      ro.observe(bar);
+      // A piece can change size without the bar doing so (the filter button is unhidden once data loads).
+      for (const el of bar.querySelectorAll<HTMLElement>(BAR_PIECES)) ro.observe(el);
+    }
   } else window.addEventListener('resize', applySize);
   // DPR changes (browser zoom, moving to another monitor) do not resize the element.
   const watchDpr = (): void => {

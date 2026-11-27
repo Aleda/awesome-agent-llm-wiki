@@ -1193,7 +1193,7 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
   /**
    * Find a spot for node i's label (anchor ax, ay, radius R, placement
    * screen space) inside the placement region, clear of every reserved rect
-   * and every placed box. Leaves it in
+   * (grown by DRIFT_AMP, final fix F5) and every placed box. Leaves it in
    * `geom` and returns true, or false if none. Concepts and entities have
    * one spot, below. Root and topic labels (final fix F2) try their
    * LABEL_SPOTS in order; if all are taken and the only blocker of some
@@ -1203,7 +1203,8 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
    * updated in place and re-added to the grid.
    */
   const fitLabel = (c: CanvasRenderingContext2D, i: number, ax: number, ay: number, R: number, rx0: number, ry0: number, rx1: number, ry1: number, res: readonly ScreenRect[] | undefined): boolean => {
-    const open = (): boolean => !(geom[2] < rx0 || geom[0] > rx1 || geom[3] < ry0 || geom[1] > ry1) && !hitsReserved(geom, res);
+    // Reserved rects grow by the drift amplitude (final fix F5): the draw-time check uses drifted boxes, so a label kept here never blinks.
+    const open = (): boolean => !(geom[2] < rx0 || geom[0] > rx1 || geom[3] < ry0 || geom[1] > ry1) && !hitsReserved(geom, res, DRIFT_AMP);
     if (kind[i] > KIND_TOPIC) {
       labelGeom(c, i, ax, ay, R);
       return open() && clashWith(ax, ay, R, rx0, ry0) < 0;

@@ -10,6 +10,7 @@ import { buildGraph, type GraphData, type GNode } from '../src/graph/build';
 import { BAND, L1_AT, LABEL_FADE_SPAN, LEVEL_SCALE, labelFadeAt, nodeLabelAlpha } from '../src/graph/lod';
 import { createRenderer, labelCap, LABEL_AREA_PX, type LabelBox, type Renderer, type ViewState } from '../src/graph/render';
 import { synthIndex } from './helpers/synth';
+import { barRects } from '../src/graph/main';
 
 /** A 2D context stand-in: no-op drawing, `measureText` = glyph count × the current font's px size (CJK-width worst case). */
 function fakeCanvas(): HTMLCanvasElement {
@@ -284,5 +285,77 @@ describe('hover and focus', () => {
     expect(r.labelBoxes().map((b) => b.id)).toContain(victim.id);
     r.draw(cam, { visible: vis, reducedMotion: true, time: 0, focus: victim.id });
     expect(r.labelBoxes().map((b) => b.id)).toContain(victim.id);
+  });
+});
+
+describe('reserved rects: the top bar\'s visible boxes, and a drift margin (final fix F5)', () => {
+  const VW = 1280;
+  const VH = 800;
+  /** One topic `l` (no source-count line) whose label box we steer, at world = screen (k = 1, camera at the origin). */
+  const one = (x: number, y: number, l = 'Context'): GraphData => ({
+    nodes: [{ id: 'wiki/topics/t', t: 'topic', l, s: '', tp: [], x, y, r: 24, w: 9001 }],
+    edges: [],
+    al: {},
+    ring: 1000,
+  });
+  const cam = { x: 0, y: 0, k: 1 };
+  const rect = (left: number, top: number, right: number, bottom: number) => () =>
+    ({ left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top, toJSON: () => ({}) }) as DOMRect;
+
+  /** A happy-dom top bar like GraphApp.astro's: brand (left), search wrapper (flex: 1) holding the search box (right of the middle), actions (right). */
+  function barDom(): { root: HTMLElement; bar: HTMLElement } {
+    const root = document.createElement('div');
+    root.innerHTML = `<header class="graph-bar"><a class="graph-brand"></a><div class="graph-bar__search"><div class="graph-search"></div></div><nav class="graph-bar__actions"></nav></header>`;
+    root.getBoundingClientRect = rect(0, 0, VW, VH);
+    const bar = root.querySelector<HTMLElement>('.graph-bar')!;
+    bar.getBoundingClientRect = rect(16, 12, VW - 16, 52);
+    root.querySelector<HTMLElement>('.graph-brand')!.getBoundingClientRect = rect(16, 12, 60, 52);
+    root.querySelector<HTMLElement>('.graph-bar__search')!.getBoundingClientRect = rect(72, 12, 1020, 52);
+    root.querySelector<HTMLElement>('.graph-search')!.getBoundingClientRect = rect(700, 12, 1020, 52);
+    root.querySelector<HTMLElement>('.graph-bar__actions')!.getBoundingClientRect = rect(1032, 12, VW - 16, 52);
+    return { root, bar };
+  }
+
+  test('barRects reserves brand, search box and actions, not the strip between them', () => {
+    const { root, bar } = barDom();
+    expect(barRects(bar, root)).toEqual([
+      { x0: 16, y0: 12, x1: 60, y1: 52 },
+      { x0: 700, y0: 12, x1: 1020, y1: 52 },
+      { x0: 1032, y0: 12, x1: VW - 16, y1: 52 },
+    ]);
+  });
+
+  test('a label in the empty middle of the top strip is drawn', () => {
+    const { root, bar } = barDom();
+    // Droplet just above the screen edge, so its label (y ≈ 19..47) sits in the strip, x ≈ 365..435.
+    const g = one(400, -10);
+    const r = renderer(g, VW, VH);
+    r.draw(cam, { visible: new Set(['wiki/topics/t']), reducedMotion: true, time: 0, reserved: barRects(bar, root) });
+    const b = r.labelBoxes();
+    expect(b.map((x) => x.id)).toEqual(['wiki/topics/t']);
+    expect(b[0].y0).toBeLessThan(52);
+    // The old reservation (the whole strip down to the bar's bottom) hides it, so the test bites.
+    r.draw(cam, { visible: new Set(['wiki/topics/t']), reducedMotion: true, time: 0, reserved: [{ x0: 0, y0: 0, x1: VW, y1: 52 }] });
+    expect(r.labelBoxes()).toEqual([]);
+  });
+
+  test('a label 2 px from the panel edge is either never or always drawn over a full drift cycle (t = 0..20 s)', () => {
+    for (const above of [false, true]) {
+      const g = one(600, 400);
+      const probe = renderer(g, VW, VH);
+      probe.draw(cam, { visible: new Set(['wiki/topics/t']), reducedMotion: true, time: 0 });
+      const b = probe.labelBoxes()[0];
+      // The panel's left edge 2 px right of the label box (or its top edge 2 px below it).
+      const panel = above ? { x0: b.x0 - 100, y0: b.y1 + 2, x1: b.x1 + 100, y1: VH } : { x0: b.x1 + 2, y0: 0, x1: VW, y1: VH };
+      const r = renderer(g, VW, VH);
+      const drawn: boolean[] = [];
+      for (let t = 0; t <= 20000; t += 50) {
+        r.draw(cam, { visible: new Set(['wiki/topics/t']), reducedMotion: false, time: t, reserved: [panel] });
+        const lb = r.labelBoxes();
+        drawn.push(lb.length === 1);
+        for (const x of lb) expect(overlap(x, panel), `t=${t}`).toBe(false);
+      }
+      expect(new Set(drawn).size, `${above ? 'panel below' : 'panel right'}: drawn on ${drawn.filter(Boolean).length} of ${drawn.length} frames`).toBe(1);
+    }
   });
 });
