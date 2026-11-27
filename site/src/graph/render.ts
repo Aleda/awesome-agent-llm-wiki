@@ -1141,20 +1141,14 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       if (kd <= KIND_TOPIC) {
         c.globalAlpha = a.topicLabel * dim[i];
         const accent = theme.tones[0].solid;
+        const nameFont = kd === KIND_ROOT ? theme.fonts.root : theme.fonts.topic;
+        const nameLineH = kd === KIND_ROOT ? LINE_H.root : LINE_H.topic;
         let sub = y + R + 8;
-        let w: number;
-        let top: number;
-        if (kd === KIND_ROOT) {
-          drawLabel(c, theme.fonts.root, accent, n.l, x, y, true);
-          w = textWidth(c, theme.fonts.root, n.l);
-          top = y - LINE_H.root / 2;
-        } else {
-          drawLabel(c, theme.fonts.topic, accent, n.l, x, sub, false);
-          w = textWidth(c, theme.fonts.topic, n.l);
-          top = sub;
-          sub += 23;
-        }
-        let bottom = kd === KIND_ROOT ? y + LINE_H.root / 2 : top + LINE_H.topic;
+        drawLabel(c, nameFont, accent, n.l, x, sub, false);
+        let w = textWidth(c, nameFont, n.l);
+        const top = sub;
+        sub += nameLineH + 1;
+        let bottom = top + nameLineH;
         if (subLabel[i]) {
           drawLabel(c, theme.fonts.sub, theme.muted, subLabel[i], x, sub, false);
           w = Math.max(w, textWidth(c, theme.fonts.sub, subLabel[i]));
@@ -1233,7 +1227,7 @@ export function createRenderer(canvas: HTMLCanvasElement, data: GraphData): Rend
       const f = kd === KIND_ROOT ? theme.fonts.root : kd === KIND_TOPIC ? theme.fonts.topic : kd === KIND_CONCEPT ? theme.fonts.concept : theme.fonts.small;
       const colour = kd <= KIND_TOPIC ? theme.tones[0].solid : kd === KIND_CONCEPT ? theme.ink : theme.muted;
       const y = pos[2 * hi + 1];
-      drawLabel(c, f, colour, nodes[hi].l, pos[2 * hi], kd === KIND_ROOT ? y : y + rad[hi] + (kd === KIND_TOPIC ? 8 : 5), kd === KIND_ROOT);
+      drawLabel(c, f, colour, nodes[hi].l, pos[2 * hi], kd <= KIND_TOPIC ? y + rad[hi] + 8 : y + rad[hi] + 5, false);
     }
 
     // 4d. Focus ring.

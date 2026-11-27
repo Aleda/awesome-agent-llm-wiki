@@ -390,6 +390,28 @@ describe('renderer', () => {
     expect(t.some((s) => s.includes('Sample Paper'))).toBe(false);
   });
 
+  test('root label sits below its droplet like a topic label, not centred on it (polish G3)', () => {
+    const root = g.nodes.find((n) => n.root)!;
+    const { canvas, calls } = recordingCanvas();
+    const r = createRenderer(canvas, g);
+    r.resize(1000, 1000, 1);
+    const cam = fitNode(root, { w: 1000, h: 1000 }, 1);
+    r.draw(cam, stateOf({ visible: new Set([root.id]) }));
+    const [, centreY] = worldToScreen(cam, [root.x, root.y]);
+    const R = screenRadius(root, cam.k);
+    const nameCall = calls.find((c) => c.m === 'fillText' && c.args[0] === 'Agent')!;
+    const subCall = calls.find((c) => c.m === 'fillText' && c.args[0] === String(root.n) + ' 份素材')!;
+    // Topic-style placement: name baseline starts at centreY + R + 8 (top baseline, plus a few
+    // px of drift/wobble), well below the droplet's centre, not straddling it like the old
+    // `middle` baseline did.
+    expect(Number(nameCall.args[2])).toBeGreaterThanOrEqual(centreY + R + 4);
+    expect(Number(nameCall.args[2])).toBeLessThanOrEqual(centreY + R + 12);
+    expect(Number(subCall.args[2])).toBeGreaterThan(Number(nameCall.args[2]));
+    // The label box sits entirely below the droplet's bottom edge.
+    const box = r.labelBoxes().find((b) => b.id === root.id)!;
+    expect(box.y0).toBeGreaterThanOrEqual(centreY + R);
+  });
+
   test('L1 near a concept draws its label; L2 draws source cards', () => {
     const concept = g.nodes.find((n) => n.id === 'wiki/concepts/context-compaction')!;
     const paper = g.nodes.find((n) => n.id === 'wiki/papers/202611-sample-paper')!;
