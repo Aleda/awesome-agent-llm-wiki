@@ -10,7 +10,7 @@
  *   shipped in `graph-3d.json`): a real volumetric cloud, same every load.
  * - Drawing is ours, not 3d-force-graph's: three InstancedMesh sphere tiers
  *   (3 draw calls for any node count) and one merged LineSegments for all
- *   links, plus a small highlight layer (bright links + directional dots).
+ *   links, plus a small highlight layer (bright links).
  *   3d-force-graph still runs the camera (trackball), drag, hover picking
  *   and the d3-force-3d engine; its node objects are invisible proxies.
  * - Drag: the engine runs the same forces as the build (`forces3d.ts`) with
@@ -26,7 +26,9 @@
 import ForceGraph3D from '3d-force-graph';
 import { forceManyBody } from 'd3-force-3d';
 import {
+  AdditiveBlending,
   AmbientLight,
+  NormalBlending,
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
@@ -68,6 +70,7 @@ import { applyFilters, DEFAULT_FILTERS, normalizeDateRange, type Filters, type S
 import { REL_LABEL } from '../lib/labels';
 import type { Rel } from '../lib/schema';
 import { CHARGE_DISTANCE_MAX, CHARGE_THETA, chargeStrength, linkDistance, makeLinkStrength } from './forces3d';
+import { applyRippleOverrides, patchRippleMaterial, RIPPLE, RippleTier, RippleWaves, rippleUniforms, syncRippleUniforms } from './ripple3d';
 
 type ScreenRect = { x0: number; y0: number; x1: number; y1: number };
 type Level = 0 | 1 | 2;
@@ -96,8 +99,6 @@ const ANCHOR = 0.06;
 /** Drag simulates the dragged node's neighbourhood only: this many link hops, at most this many nodes. */
 const ACTIVE_HOPS = 3;
 const ACTIVE_MAX = 400;
-/** Hovering keeps the loop running this long so the directional dots visibly flow. */
-const HOVER_FLOW_MS = 2500;
 
 /** Sphere radius in world units, from importance `w` (concepts, topics) or degree (sources, entities). */
 function radius3(n: GNode, deg: number): number {
@@ -451,17 +452,20 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   // --------------------------------------------------------------- scene
   // Instanced spheres, three resolution tiers; a hidden node gets scale 0.
 
-  const GEO = { big: new SphereGeometry(1, 48, 32), mid: new SphereGeometry(1, 28, 18), small: new SphereGeometry(1, 16, 12) };
+  // v3: finer big/mid tiers so the vertex ripples stay smooth (≥ 6 segments per wavelength on root/topics).
+  const GEO = { big: new SphereGeometry(1, 128, 84), mid: new SphereGeometry(1, 64, 42), small: new SphereGeometry(1, 16, 12) };
   type Tier = keyof typeof GEO;
   const tierOf = (n: N3): Tier => (n.root || n.t === 'topic' ? 'big' : n.t === 'concept' ? 'mid' : 'small');
   const slot = new Map<N3, [InstancedMesh, number]>();
+  applyRippleOverrides(location.search);
+  const ripU = rippleUniforms();
+  const rippleOf = new Map<InstancedMesh, RippleTier>();
   const tiers = (Object.keys(GEO) as Tier[]).map((t) => {
     const members = nodes3.filter((n) => tierOf(n) === t);
-    const m = new InstancedMesh(
-      GEO[t],
-      new MeshPhysicalMaterial({ roughness: t === 'small' ? 0.34 : 0.22, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 0.85 }),
-      Math.max(1, members.length),
-    );
+    const mat = new MeshPhysicalMaterial({ roughness: t === 'small' ? 0.34 : 0.22, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 0.85 });
+    patchRippleMaterial(mat, ripU, t !== 'small', t === 'small' ? RIPPLE.kSmall : t === 'mid' ? RIPPLE.kMid : 1);
+    const m = new InstancedMesh(GEO[t], mat, Math.max(1, members.length));
+    rippleOf.set(m, new RippleTier(GEO[t], members.length));
     m.count = members.length;
     m.instanceMatrix.setUsage(DynamicDrawUsage);
     m.frustumCulled = false;
@@ -531,7 +535,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     linkGeo.attributes.color.needsUpdate = true;
   };
 
-  // Highlight layer: the hovered/focused node's links, bright, with two dots flowing source → target on each.
+  // Highlight layer: the hovered/focused node's links, bright.
   const hiPos = new Float32Array(maxDeg * 6);
   const hiGeo = new BufferGeometry();
   hiGeo.setAttribute('position', new BufferAttribute(hiPos, 3).setUsage(DynamicDrawUsage));
@@ -539,32 +543,150 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   const hiLines = new LineSegments(hiGeo, hiMat);
   hiLines.frustumCulled = false;
   hiLines.renderOrder = 2;
-  const DOTS_PER_LINK = 2;
-  const dotPos = new Float32Array(maxDeg * DOTS_PER_LINK * 3);
-  const dotGeo = new BufferGeometry();
-  dotGeo.setAttribute('position', new BufferAttribute(dotPos, 3).setUsage(DynamicDrawUsage));
-  const dotMat = new PointsMaterial({ color: accent, size: 5, sizeAttenuation: false, map: dotTexture(), transparent: true, depthWrite: false });
-  const dots = new Points(dotGeo, dotMat);
-  dots.frustumCulled = false;
-  dots.renderOrder = 3;
-  const syncHi = (now: number): void => {
+  // v3: the v2 flowing dots are gone; the ripple pulses (below) carry motion along the links now.
+  const syncHi = (): void => {
     let k = 0;
-    let d = 0;
     for (const l of hiList) {
       putEnds(hiPos, k, l.source, l.target);
-      for (let p = 0; p < DOTS_PER_LINK; p++) {
-        const f = (now * 0.00045 + p / DOTS_PER_LINK + (l.source.rad % 1)) % 1;
-        dotPos[d] = hiPos[k] + (hiPos[k + 3] - hiPos[k]) * f;
-        dotPos[d + 1] = hiPos[k + 1] + (hiPos[k + 4] - hiPos[k + 1]) * f;
-        dotPos[d + 2] = hiPos[k + 2] + (hiPos[k + 5] - hiPos[k + 2]) * f;
-        d += 3;
-      }
       k += 6;
     }
     hiGeo.setDrawRange(0, hiList.length * 2);
-    dotGeo.setDrawRange(0, hiList.length * DOTS_PER_LINK);
     hiGeo.attributes.position.needsUpdate = true;
-    dotGeo.attributes.position.needsUpdate = true;
+  };
+
+  // v3 ripple waves: pulses ride links (a bright head, the link lit behind it), the far sphere ripples on arrival.
+  const rv = new Vector3();
+  let rippleCount = 0;
+  const startRipple = (n: N3, dir: Vector3, amp: number, now: number): void => {
+    rippleCount++;
+    const [m, j] = slot.get(n)!;
+    rippleOf.get(m)!.start(j, dir, now, amp);
+  };
+  const waves = new RippleWaves<N3, L3>(
+    {
+      linksOf: (n) => linksOf.get(n) ?? [],
+      other: (l, n) => (l.source === n ? l.target : l.source),
+      pos: (n) => n,
+      rad: (n) => n.rad,
+      nodeOk: nodeVisible,
+      linkOk: linkVisible,
+      ripple: startRipple,
+    },
+    Vector3,
+  );
+  let pulseCap = 64;
+  const pulseGeo = new BufferGeometry();
+  const headGeo = new BufferGeometry();
+  const pulseMat = new LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
+  const headMat = new PointsMaterial({ vertexColors: true, size: 11, sizeAttenuation: false, map: dotTexture(), transparent: true, depthWrite: false });
+  const pulseLines = new LineSegments(pulseGeo, pulseMat);
+  const heads = new Points(headGeo, headMat);
+  // comet tail: TRAIL smaller dots behind each head, fading out
+  const TRAIL = 5;
+  const trailGeo = new BufferGeometry();
+  const trailMat = new PointsMaterial({ vertexColors: true, size: 6, sizeAttenuation: false, map: dotTexture(), transparent: true, depthWrite: false });
+  const trail = new Points(trailGeo, trailMat);
+  trail.frustumCulled = false;
+  trail.renderOrder = 5;
+  pulseLines.frustumCulled = heads.frustumCulled = false;
+  pulseLines.renderOrder = 4;
+  heads.renderOrder = 5;
+  const allocPulses = (cap: number): void => {
+    pulseCap = cap;
+    pulseGeo.setAttribute('position', new BufferAttribute(new Float32Array(cap * 6), 3).setUsage(DynamicDrawUsage));
+    pulseGeo.setAttribute('color', new BufferAttribute(new Float32Array(cap * 8), 4).setUsage(DynamicDrawUsage));
+    headGeo.setAttribute('position', new BufferAttribute(new Float32Array(cap * 3), 3).setUsage(DynamicDrawUsage));
+    headGeo.setAttribute('color', new BufferAttribute(new Float32Array(cap * 4), 4).setUsage(DynamicDrawUsage));
+    trailGeo.setAttribute('position', new BufferAttribute(new Float32Array(cap * TRAIL * 3), 3).setUsage(DynamicDrawUsage));
+    trailGeo.setAttribute('color', new BufferAttribute(new Float32Array(cap * TRAIL * 4), 4).setUsage(DynamicDrawUsage));
+  };
+  allocPulses(pulseCap);
+  /** Surface-to-surface end points of a link from `a` to `b`, into pa / pb. */
+  const pa = new Vector3();
+  const pb = new Vector3();
+  const surfaceEnds = (a: N3, b: N3): void => {
+    rv.set(b.x - a.x, b.y - a.y, b.z - a.z);
+    const len = rv.length() || 1;
+    rv.divideScalar(len);
+    const ra = Math.min(a.rad, len * 0.45);
+    const rb = Math.min(b.rad, len * 0.45);
+    pa.set(a.x + rv.x * ra, a.y + rv.y * ra, a.z + rv.z * ra);
+    pb.set(b.x - rv.x * rb, b.y - rv.y * rb, b.z - rv.z * rb);
+  };
+  const syncPulses = (now: number): void => {
+    const live = waves.pulses.filter((p) => now >= p.t0);
+    const need = live.length + waves.glows.length;
+    if (need > pulseCap) allocPulses(Math.max(need, pulseCap * 2));
+    const P = pulseGeo.attributes.position.array as Float32Array;
+    const C = pulseGeo.attributes.color.array as Float32Array;
+    const HP = headGeo.attributes.position.array as Float32Array;
+    const HC = headGeo.attributes.color.array as Float32Array;
+    const TP = trailGeo.attributes.position.array as Float32Array;
+    const TC = trailGeo.attributes.color.array as Float32Array;
+    let tr = 0;
+    const c = accent;
+    let k = 0;
+    const seg = (alphaA: number, alphaB: number): void => {
+      P.set([pa.x, pa.y, pa.z, pb.x, pb.y, pb.z], k * 6);
+      C.set([c.r, c.g, c.b, alphaA, c.r, c.g, c.b, alphaB], k * 8);
+      k++;
+    };
+    for (const g of waves.glows) {
+      // the whole link stays lit for a moment after the pulse lands, brightest at the far end, then fades
+      const f = 1 - clamp01((now - g.t) / RIPPLE.glow);
+      const a = Math.min(1, 0.45 + g.amp) * f * f;
+      surfaceEnds(g.from, g.to);
+      seg(a * 0.35, a);
+    }
+    let h = 0;
+    for (const p of live) {
+      const f = easeInOutCubic(clamp01((now - p.t0) / p.dur));
+      surfaceEnds(p.from, p.to);
+      // the head grows out of the source's surface and melts into the target over the last fifth of the hop
+      const a0 = Math.min(1, 0.45 + p.amp) * clamp01(f / 0.15) * (1 - clamp01((f - 0.8) / 0.2));
+      for (let q = 1; q <= TRAIL; q++) {
+        const fq = f - q * 0.045;
+        if (fq <= 0) break;
+        TP.set([pa.x + (pb.x - pa.x) * fq, pa.y + (pb.y - pa.y) * fq, pa.z + (pb.z - pa.z) * fq], tr * 3);
+        TC.set([c.r, c.g, c.b, a0 * (1 - q / (TRAIL + 1)) * 0.8], tr * 4);
+        tr++;
+      }
+      pb.lerpVectors(pa, pb, f);
+      const a = a0;
+      HP.set([pb.x, pb.y, pb.z], h * 3);
+      HC.set([c.r, c.g, c.b, a], h * 4);
+      h++;
+      // trail: dim at the source, bright at the head
+      seg(a * 0.12, a * 0.9);
+    }
+    pulseGeo.setDrawRange(0, k * 2);
+    headGeo.setDrawRange(0, h);
+    trailGeo.setDrawRange(0, tr);
+    trailGeo.attributes.position.needsUpdate = trailGeo.attributes.color.needsUpdate = true;
+    trail.visible = tr > 0;
+    pulseGeo.attributes.position.needsUpdate = pulseGeo.attributes.color.needsUpdate = true;
+    headGeo.attributes.position.needsUpdate = headGeo.attributes.color.needsUpdate = true;
+    pulseLines.visible = k > 0;
+    heads.visible = h > 0;
+  };
+  /** Ripple clock, seconds (RIPPLE.slow > 1 is a slow-motion aid for looking at frames). */
+  // A monotonic virtual clock, so changing RIPPLE.slow mid-run never makes old ripples replay.
+  let vClock = performance.now() / 1000;
+  let vReal = vClock;
+  /** Dark mode: pulses add light (they read as glowing on the dark background); light mode: normal blending. */
+  const pulseBlending = (): void => {
+    const b = isDark() ? AdditiveBlending : NormalBlending;
+    for (const m of [pulseMat, headMat, trailMat]) {
+      m.blending = b;
+      m.needsUpdate = true;
+    }
+  };
+  pulseBlending();
+  const nowSec = (): number => {
+    const r = performance.now() / 1000;
+    vClock += (r - vReal) / Math.max(1, RIPPLE.slow);
+    vReal = r;
+    return vClock;
   };
 
   // ------------------------------------------------- graph engine + camera
@@ -719,7 +841,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   const pmrem = new PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   pmrem.dispose();
-  scene.add(linkLines, ...tiers, hiLines, dots);
+  scene.add(linkLines, ...tiers, hiLines, pulseLines, trail, heads);
   const ctrl = fg.controls() as unknown as TrackballControls;
   ctrl.rotateSpeed = 2.4;
   ctrl.zoomSpeed = 1.1;
@@ -851,12 +973,10 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     }
     linkMat.opacity = c ? linkOpacity * 0.35 : linkOpacity;
     hiMat.color.copy(accent);
-    dotMat.color.copy(accent);
-    dots.visible = !reduced();
     for (const [n, lab] of labelOf) lab.element.classList.toggle('is-dim', !!c && !hiNodes.has(n));
     paintNodes();
     syncNodes();
-    syncHi(performance.now());
+    syncHi();
     wake();
   };
 
@@ -1181,11 +1301,12 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     if (n && ptrType !== 'touch') showTip(n);
     else hideTip();
     refreshHighlight();
-    if (n) busy(HOVER_FLOW_MS);
+    if (n) hoverRipple(n);
   });
   // Clicks pick at the pointer position themselves: 3d-force-graph reports the node its last (throttled, per-frame)
   // hover raycast found, which is stale for a tap, or for the first click after the loop was paused for idle.
   const raycaster = new Raycaster();
+  let lastHit: Vector3 | null = null;
   const pickAt = (ev: MouseEvent): N3 | null => {
     const b = host.getBoundingClientRect();
     const ndc = new Vector2(((ev.clientX - b.left) / b.width) * 2 - 1, -((ev.clientY - b.top) / b.height) * 2 + 1);
@@ -1199,10 +1320,50 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
       owner.set(n.__proxy, n);
     }
     const hit = raycaster.intersectObjects(meshes, false)[0];
+    lastHit = hit ? hit.point.clone() : null;
     return hit ? owner.get(hit.object) ?? null : null;
+  };
+  // ---- v3 ripple triggers
+  /** Touch direction on n's surface: toward `hit` if given, else the side facing the camera (tilted by `bias`). */
+  const touchDir = (n: N3, hit: Vector3 | null, bias?: Vector3): Vector3 => {
+    const d = hit ? hit.clone().sub(pv.set(n.x, n.y, n.z)) : camera.position.clone().sub(pv.set(n.x, n.y, n.z)).normalize();
+    if (bias) d.normalize().add(bias);
+    return d.lengthSq() > 0 ? d.normalize() : new Vector3(0, 0, 1);
+  };
+  const lastHoverRipple = new Map<N3, number>();
+  const touch = (n: N3, dir: Vector3, amp: number, propagate: boolean): void => {
+    if (reduced() || amp <= 0) return;
+    waves.touch(n, dir, amp, nowSec(), propagate);
+    wake();
+  };
+  const hoverRipple = (n: N3): void => {
+    const t = nowSec();
+    if (t - (lastHoverRipple.get(n) ?? -1e9) < RIPPLE.hoverDebounce) return;
+    lastHoverRipple.set(n, t);
+    const b = host.getBoundingClientRect();
+    const hitN = pickAt({ clientX: ptrX || b.left + b.width / 2, clientY: ptrY || b.top + b.height / 2 } as MouseEvent);
+    touch(n, touchDir(n, hitN === n ? lastHit : null), RIPPLE.hover, true);
+  };
+  let dragLast: { x: number; y: number; z: number; t: number; rip: number; wave: number } | null = null;
+  const dragRipple = (n: N3): void => {
+    const t = nowSec();
+    if (!dragLast) {
+      dragLast = { x: n.x, y: n.y, z: n.z, t, rip: t, wave: t };
+      touch(n, touchDir(n, null), RIPPLE.drag, true);
+      return;
+    }
+    if (t - dragLast.rip < RIPPLE.dragEvery) return;
+    const mv = new Vector3(n.x - dragLast.x, n.y - dragLast.y, n.z - dragLast.z);
+    const speed = mv.length() / Math.max(1e-3, t - dragLast.t);
+    const amp = RIPPLE.drag * Math.min(1, speed / RIPPLE.dragRefSpeed);
+    const wave = t - dragLast.wave >= RIPPLE.dragWave;
+    dragLast = { x: n.x, y: n.y, z: n.z, t, rip: t, wave: wave ? t : dragLast.wave };
+    // the leading face meets the "water": rings start on the side the sphere moves toward
+    if (amp > 0.06) touch(n, touchDir(n, null, mv.normalize().multiplyScalar(1.4)), amp, wave && amp >= RIPPLE.minAmp * 1.5);
   };
   const onPick = (ev: MouseEvent | undefined, fallback: N3 | null): void => {
     const n = ev ? pickAt(ev) : fallback;
+    if (n) touch(n, touchDir(n, ev ? lastHit : null), RIPPLE.click, true);
     if (n) flyToNode(n);
     else clearFocus();
   };
@@ -1219,12 +1380,16 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     }
     heat = DRAG_HEAT;
     engineOn = true;
+    dragRipple(dragging);
     fg.cooldownTicks(Infinity).cooldownTime(1e9);
     wake();
   })
     .onNodeDragEnd(() => {
       released = dragging;
       if (released) dropAt = [released.x, released.y, released.z];
+      // release: a bigger splash that runs through the neighbourhood
+      if (released) touch(released, touchDir(released, null), RIPPLE.release, true);
+      dragLast = null;
       dragging = null;
       coolFrom = performance.now();
       fg.cooldownTime(COOL_MS);
@@ -1276,9 +1441,11 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   let drifting = false;
   let driftUntil = 0;
   let lastT = 0;
-  const animating = (): boolean => engineOn || !!dragging || introStart > 0 || drifting;
+  /** Ripples or pulses still on screen (they end exactly: a slot contributes 0 after RIPPLE.life). */
+  const rippling = (): boolean => nowSec() < waves.until;
+  const animating = (): boolean => engineOn || !!dragging || introStart > 0 || drifting || rippling();
 
-  /** Per-frame work, run just before each render: intro tween, drift, instance/link sync, flowing dots, label fade. */
+  /** Per-frame work, run just before each render: intro tween, drift, instance/link sync, ripples and pulses, label fade. */
   const beforeRender = (): void => {
     const now = performance.now();
     const dt = lastT ? Math.min(64, now - lastT) : 16;
@@ -1301,6 +1468,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
         camera.lookAt(t);
       }
     }
+    const positionsDirty0 = positionsDirty;
     if (positionsDirty) {
       positionsDirty = false;
       if (engineOn && introK === 1 && active.length < nodes3.length) {
@@ -1314,7 +1482,11 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
         syncLinks();
       }
     }
-    if (hiList.length > 0) syncHi(now);
+    if (hiList.length > 0 && positionsDirty0) syncHi();
+    const ts = nowSec();
+    waves.update(ts);
+    syncRippleUniforms(ripU, ts);
+    if (waves.pulses.length || waves.glows.length || pulseLines.visible || heads.visible) syncPulses(ts);
     fadeLabels();
     updateFog();
   };
@@ -1402,11 +1574,13 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   });
   onTheme = (): void => {
     paintColors();
+    pulseBlending();
     paintLinks();
     refreshHighlight();
   };
   reducedMq?.addEventListener('change', () => {
     if (reduced()) {
+      waves.clear();
       stopDrift();
       introStart = 0;
       introK = 1;
@@ -1434,6 +1608,16 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     engineOn: () => engineOn,
     active: () => [active.length, activeLinks.length, heat, dragging?.id, active.slice(0, 6).map((n) => [n.id, n.fx !== undefined, n.vx])],
     count: () => nodes3.length,
+    knobs: RIPPLE,
+    rippling: () => rippling(),
+    waves: () => ({ pulses: waves.pulses.length, glows: waves.glows.length, until: waves.until, now: nowSec(), ripples: rippleCount }),
+    /** Node ids by degree, highest first (perf scripts ripple the hubs). */
+    hubs: (k = 10) => [...nodes3].sort((a, b) => linksOf.get(b)!.length - linksOf.get(a)!.length).filter((n) => nodeVisible(n)).slice(0, k).map((n) => n.id),
+    /** Ripple node `id` as a click would (no camera flight). */
+    ripple: (id: PageId, amp = RIPPLE.click) => {
+      const n = n3ById.get(id);
+      if (n) touch(n, touchDir(n, null), amp, true);
+    },
     positions: () => nodes3.map((n) => [n.x, n.y, n.z]),
     /** The visible on-screen node of type `t` nearest the middle of the area the panel leaves free, in front of the centre. */
     nodeNear: (t: string) => {
