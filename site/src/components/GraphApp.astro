@@ -102,6 +102,7 @@ const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
           </fieldset>
         </div>
       </div>
+      <button id="graph-rain-btn" class="graph-btn" type="button" aria-pressed="true" hidden>雨：开</button>
       <a class="graph-btn" href={catalog}>目录</a>
       <button id="graph-theme-btn" class="graph-btn graph-btn--icon" type="button" aria-label="切换深色模式" aria-pressed="false">
         <svg class="graph-icon graph-icon--moon" viewBox="0 0 24 24" aria-hidden="true">
@@ -797,6 +798,27 @@ const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
   .graph-canvas canvas {
     display: block;
     outline: none;
+  }
+  /* ---- SPIKE v4: rain pane (raindrop-fx). Above the three canvas, below the CSS2D labels (next sibling) and all UI. */
+  .g3-rain {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+  }
+  .g3-rain[hidden] {
+    display: none;
+  }
+  .graph-btn {
+    white-space: nowrap;
+  }
+  @media (max-width: 639.98px) {
+    .graph-bar__actions .graph-btn:not(.graph-btn--icon) {
+      padding: 0 7px;
+    }
   }
   .g3-label {
     display: flex;

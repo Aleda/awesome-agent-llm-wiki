@@ -20,6 +20,7 @@
     "github-slugger": "^2.0.0",
     "gray-matter": "^4.0.3",
     "hast-util-to-string": "^3.0.1",
+    "raindrop-fx": "1.0.8",
     "remark-parse": "^11.0.0",
     "three": "0.187.0",
     "unified": "^11.0.5",

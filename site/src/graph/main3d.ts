@@ -691,7 +691,12 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
 
   // ------------------------------------------------- graph engine + camera
 
-  const fg = new ForceGraph3D(host, { controlType: 'trackball', extraRenderers: [new CSS2DRenderer() as never] });
+  // preserveDrawingBuffer: the rain pane (v4) copies the last graph frame whenever it refreshes its background.
+  const fg = new ForceGraph3D(host, {
+    controlType: 'trackball',
+    extraRenderers: [new CSS2DRenderer() as never],
+    rendererConfig: { antialias: true, alpha: true, preserveDrawingBuffer: true },
+  });
   /** Browser physics: the build layout's forces (forces3d.ts), scaled by our `heat` instead of d3's alpha. */
   let heat = 0;
   // Per-link spring constants, the same formulas as d3's forceLink (distance, strength, bias by endpoint degree).
@@ -836,6 +841,8 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   rim.position.set(-1, -0.6, -0.8);
   fg.lights([new AmbientLight(0xffffff, 0.7), key, rim]);
   const renderer = fg.renderer() as WebGLRenderer;
+  let rain: import('./rain3d').Rain | null = null;
+  let rainKnobs: Record<string, number> | null = null;
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   const scene = fg.scene();
   const pmrem = new PMREMGenerator(renderer);
@@ -1496,6 +1503,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     if (!firstFrameAt) firstFrameAt = performance.now();
     beforeRender();
     rr(s, c);
+    rain?.dirty();
   };
 
   const pause = (): void => {
@@ -1562,6 +1570,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     fg.width(window.innerWidth).height(window.innerHeight);
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     ctrl.handleResize();
+    rain?.resize();
     wake();
   });
   document.addEventListener('visibilitychange', () => {
@@ -1577,6 +1586,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     pulseBlending();
     paintLinks();
     refreshHighlight();
+    rain?.restyle();
   };
   reducedMq?.addEventListener('change', () => {
     if (reduced()) {
@@ -1595,6 +1605,38 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   if (reduced()) scheduleIdle();
   else introStart = performance.now();
 
+  // ------------------------------------------------------- rain pane (v4)
+  // Continuous by the user's choice: no idle stop. Default on, off under prefers-reduced-motion; `?rain=0|1` overrides.
+  const rainBtn = root.querySelector<HTMLButtonElement>('#graph-rain-btn');
+  const qs = new URLSearchParams(location.search);
+  const rainQ = qs.get('rain');
+  const rainWanted = rainQ === '0' ? false : rainQ === '1' ? true : !reduced();
+  const syncRainBtn = (on: boolean): void => {
+    if (!rainBtn) return;
+    rainBtn.hidden = false;
+    rainBtn.textContent = on ? '雨：开' : '雨：关';
+    rainBtn.setAttribute('aria-pressed', String(on));
+  };
+  let rainLoading: Promise<void> | null = null;
+  const loadRain = (on: boolean): Promise<void> =>
+    (rainLoading ??= import('./rain3d').then(async (m) => {
+      const { fx, knobs } = m.parseRainOpt(qs.get('rainopt'));
+      rainKnobs = m.RAIN;
+      rain = await m.createRain({ source: renderer.domElement, styleRoot: root, options: fx, knobs, on });
+      syncRainBtn(rain.on);
+    }).catch((e: unknown) => {
+      console.warn('rain pane unavailable', e);
+      if (rainBtn) rainBtn.hidden = true;
+    }));
+  rainBtn?.addEventListener('click', () => {
+    const next = !(rain?.on ?? false);
+    syncRainBtn(next);
+    if (rain) rain.setOn(next);
+    else void loadRain(next);
+  });
+  if (rainWanted) void loadRain(true);
+  else syncRainBtn(false);
+
   // Debug hook for the spike's measurements (Playwright reads it).
   const project = (n: N3): [number, number, number] => {
     const v = new Vector3(n.x, n.y, n.z).project(camera);
@@ -1609,6 +1651,8 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     active: () => [active.length, activeLinks.length, heat, dragging?.id, active.slice(0, 6).map((n) => [n.id, n.fx !== undefined, n.vx])],
     count: () => nodes3.length,
     knobs: RIPPLE,
+    rain: () => rain,
+    rainKnobs: () => rainKnobs,
     rippling: () => rippling(),
     waves: () => ({ pulses: waves.pulses.length, glows: waves.glows.length, until: waves.until, now: nowSec(), ripples: rippleCount }),
     /** Node ids by degree, highest first (perf scripts ripple the hubs). */

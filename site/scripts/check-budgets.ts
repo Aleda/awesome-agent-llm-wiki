@@ -22,15 +22,29 @@ export const BUDGETS = {
   graph: 80 * 1024,
   /** SPIKE (graph-3d v2, user-approved): the lazy-loaded 3D homepage graph chunk. */
   graph3d: 300 * 1024,
+  /** SPIKE (graph-3d v4): the rain pane (raindrop-fx@1.0.8 + its zogra renderer), lazy-loaded after the 3D chunk. */
+  rain: 80 * 1024,
   graphData: 150 * 1024,
 } as const;
 
 /** Entries measured against `BUDGETS.hovercard` / `BUDGETS.graph`, relative to `site/`. */
-const ENTRIES: { name: 'hovercard' | 'graph' | 'graph3d'; entry: string }[] = [
+const ENTRIES: { name: 'hovercard' | 'graph' | 'graph3d' | 'rain'; entry: string }[] = [
   { name: 'hovercard', entry: 'src/scripts/hovercard.ts' },
   { name: 'graph', entry: 'src/graph/main.ts' },
   { name: 'graph3d', entry: 'src/graph/main3d.ts' },
+  { name: 'rain', entry: 'src/graph/rain3d.ts' },
 ];
+
+/**
+ * The 3D chunk loads the rain with a dynamic `import('./rain3d')`, which Vite emits as its own chunk. esbuild without
+ * `splitting` would inline it, so keep it external here; it is measured on its own as `rain`.
+ */
+const lazyRain: esbuild.Plugin = {
+  name: 'lazy-rain',
+  setup(b) {
+    b.onResolve({ filter: /\/rain3d$/ }, (a) => (a.kind === 'dynamic-import' ? { path: a.path, external: true } : undefined));
+  },
+};
 
 /**
  * Bundle `entry` alone (esbuild, `bundle: true, minify: true, format:
@@ -46,6 +60,7 @@ async function bundleEntry(entry: string): Promise<{ text: string; gzipSize: num
     write: false,
     // Same alias as astro.config.mjs: three's WebGPU renderer is never used, keep it out (SPIKE graph-3d).
     alias: { 'three/webgpu': './src/graph/webgpu-stub.ts' },
+    plugins: [lazyRain],
   });
   const text = result.outputFiles[0].text;
   return { text, gzipSize: gzipSync(text).length };
