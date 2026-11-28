@@ -1,0 +1,24 @@
+id: '2606.17016'
+title: 'TokenPilot: Cache-Efficient Context Management for LLM Agents'
+authors:
+- Buqiang Xu
+- Zirui Xue
+- Dianmou Chen
+- Chenyang Fu
+- Chiyu Wu
+- Caiying Huang
+- Chen Jiang
+- Jizhan Fang
+- Xinle Deng
+- Yijun Chen
+- Yunzhi Yao
+- Xuehai Wang
+- Jin Shang
+- Gong Yu
+- Ningyu Zhang
+published: '2026-06-15T17:46:50Z'
+updated: '2026-08-28T01:44:50Z'
+abs_url: https://arxiv.org/abs/2606.17016v2
+pdf_url: https://arxiv.org/pdf/2606.17016v2
+primary_category: cs.CL
+comment: EMNLP 2026 Findings

@@ -5,7 +5,7 @@ summary: 在不改目标模型的前提下删减提示词里的 token，只保�
 topics: [context]
 aliases: [prompt compression, 提示压缩]
 added: 2026-11-27
-status: emerging
+status: established
 relations:
   - { topic: context, rel: part-of }
   - { concept: frequent-context-compaction, rel: alternative-to, note: 两者都让每次调用的输入变短；提示词压缩由外部小模型逐 token 删减原文，频繁压缩由执行任务的模型写一份交接摘要后重开对话 }
@@ -39,10 +39,12 @@ relations:
 
 - 生成式压缩靠不靠得住，两份素材看法不同。LLMLingua 作者报告，GSM8K 上让 GPT-4 改写压缩到 20 倍只有 56.33，LLMLingua 是 77.33（[LLMLingua](../papers/202310-llmlingua.md) Tab. 2），并认为生成式压缩会漏掉推理步骤（[LLMLingua](../papers/202310-llmlingua.md) §5.3¶2）。NVIDIA 作者让执行任务的模型自己写交接摘要，报告长程任务准确率大体持平（[NVIDIA 论文](../papers/202611-you-dont-need-long-context.md) §3¶4）。两者压缩的对象不同：LLMLingua 压的是 few-shot 示例里的推理链，NVIDIA 压的是 agent 的历史轨迹，没有直接对照。
 - ACE 作者反对把上下文压短：他们认为上下文应当保留详尽的领域策略，由模型在推理时自己挑（[ACE](../papers/202510-ace.md) §1¶4）。他们针对的是跨任务积累的 playbook，LLMLingua 压缩的则是单次调用的输入，见[记忆笔记](memory-notes.md#设计空间)。
-- 截至 2026-11，本库唯一来源是 LLMLingua；更早的 Selective-Context 未收录，所以 status 为 emerging。
+- 放进 agent 场景后，两份 2026 年的素材都报告了反例。SKILL.state 在 100 步的 Warehouse 库存任务上把 LLMLingua 压缩完整历史到约 1,800 字符的预算，只得 0.22，作者认为困惑度过滤删掉了看似冗余、实则关键的货架编号（[SKILL.state](../papers/202608-skill-state.md) §5.6¶2）。TokenPilot 按缓存命中计价，报告 LLMLingua-2 一类文本压缩省钱有限且持续掉分（[TokenPilot](../papers/202606-tokenpilot.md) §4.2¶1），Claw-Eval 连续模式下 LLMLingua-2 花费 82.91 美元，高于不做管理的 81.52 美元（[TokenPilot](../papers/202606-tokenpilot.md) Tab. 2），见[缓存友好的上下文管理](cache-aware-context-management.md)。
+- 用在记忆写入侧时结果相反。LightMem 在对话进记忆管线之前用 LLMLingua-2 删 token，报告压缩率 50%–80% 时问答效果与不压缩相当（[LightMem](../papers/202510-lightmem.md) §5.3¶1）。它压的是要被总结成记忆的原始对话，由后面的 LLM 摘要再加工一次，和 SKILL.state、TokenPilot 直接把压缩结果交给执行模型的用法不同。
+- 截至 2026-11-28，本库收录了 LLMLingua、两份在 agent 场景下反驳它的素材，以及一份在记忆写入侧应用它的素材（LightMem）；更早的 Selective-Context 未收录。
 
 ## 开放问题
 
-- 按困惑度删 token 适用于 agent 轨迹吗？LLMLingua 只测了 few-shot 示例、对话和论文摘要（[LLMLingua](../papers/202310-llmlingua.md) §5.1¶1），工具输出和代码里低困惑度的 token 可能正是后续步骤要用的。
+- 按困惑度删 token 适用于 agent 轨迹吗？LLMLingua 只测了 few-shot 示例、对话和论文摘要（[LLMLingua](../papers/202310-llmlingua.md) §5.1¶1），工具输出和代码里低困惑度的 token 可能正是后续步骤要用的；SKILL.state 的结果支持这一担心（[SKILL.state](../papers/202608-skill-state.md) Tab. 5）。
 - 压缩后的提示词人读不懂，只有足够强的模型能恢复（[LLMLingua](../papers/202310-llmlingua.md) §5.5¶8）。删掉了什么、是否删错，该怎样审计？
 - 输入变短后，[长上下文位置偏差](long-context-position-bias.md)会不会减轻？LLMLingua 保留原有顺序，没有测位置的影响。
