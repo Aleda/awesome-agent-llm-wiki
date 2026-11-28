@@ -57,6 +57,8 @@ type: raw
 - [迭代式检索](concepts/iterative-retrieval.md) — 检索一轮、读结果、判断够不够，再据此生成下一轮查询，直到证据充分或到达轮数上限，用于下一跳查什么取决于上一跳结果的问题
 - [前瞻式知识图谱检索](concepts/foresight-graph-retrieval.md) — 知识图谱多跳检索中，剪枝前先在有限范围内多扩几跳，把远处证据反向传回近处重估每条边，按下游价值而非眼前相关性取舍
 - [检索与生成互补增强](concepts/retrieval-generation-augmentation.md) — 同时用外部检索的文档和模型按参数知识生成的背景文档作证据，让生成补检索的缺口、检索压生成的幻觉，再挑出最小充分集作答
+- [候选分歧驱动检索](concepts/conflict-guided-retrieval.md) — 对同一问题采样多个完整回答，把它们之间的矛盾当作知识缺口信号，据此决定是否再查并写出下一轮查询
+- [相似病例经验检索](concepts/case-based-experience-retrieval.md) — 先按结构化记录找出与当前对象可比的历史病例，再只在这些病例的文档里检索与问题相关的段落，作为经验证据
 
 ## 论文
 
@@ -74,6 +76,7 @@ type: raw
 - [The AI Scientist](papers/202408-ai-scientist.md) — LLM 从想法、查新、写代码跑实验到写论文和自动评审一条龙做 ML 研究，每篇约 15 美元
 - [XRAG](papers/202412-xrag.md) — 统一检索器、生成器、提示和数据，逐个替换 RAG 四个阶段的组件和五种编排做对照；重排序的提升最稳
 - [A-MEM](papers/202502-a-mem.md) — 仿 Zettelkasten 把每条记忆写成带标签的笔记，写入时自动建链并改写相关旧笔记
+- [ExpRAG](papers/202503-exprag.md) — 出院问答中先按 EHR 诊断、药物、操作编码的重合度找出相似患者，再只在他们的出院报告里检索相关段落
 - [Mem0](papers/202504-mem0.md) — 从每轮对话抽取事实，由 LLM 对相似旧记忆选择增删改，LOCOMO 上接近全文效果且延迟低得多
 - [MemGAS](papers/202505-memgas.md) — 对话记忆同时存会话、轮次、摘要、关键词四种粒度，写入时用 GMM 建关联图，检索时按熵给粒度加权
 - [Darwin Gödel Machine](papers/202505-darwin-godel-machine.md) — coding agent 改写自身代码、实测后存档所有可用变体，SWE-bench 子集从 20% 到 50%
@@ -83,6 +86,7 @@ type: raw
 - [GAM](papers/202511-gam.md) — 离线只记轻量备忘、完整历史分页保存，请求来时由研究者 agent 多轮规划检索反思，现场拼出所需上下文
 - [RE-TRAC](papers/202602-re-trac.md) — 每轮搜索结束把轨迹压成结构化状态交给下一轮，多次独立尝试变成递进搜索，更准且只用约一半资源
 - [PlugMem](papers/202602-plugmem.md) — 把交互历史抽成事实命题和做事处方两类知识建图，原始情景只作溯源证据，同一模块不改就用于三类任务
+- [MA-RAG](papers/202602-ma-rag.md) — 医学选择题上每轮采样多个候选，把候选间的分歧写成检索查询补证据，再按质量重排历史回答进入下一轮
 - [AgentSwing](papers/202603-agentswing.md) — 上下文超阈值时并行展开三种管理策略各走几步，再由模型选一条，长程网页搜索上超过所有单一策略
 - [RF-Mem](papers/202603-rf-mem.md) — 先探针检索看相似度均值和熵，熟悉就一次 top-K，不熟悉才在嵌入空间里聚类、混合查询多轮扩展
 - [MemCoE](papers/202605-memcoe.md) — 先用对比反馈把记忆更新提示词优化成全局准则，再固定准则用过程奖励加 RL 训练记忆更新策略
@@ -112,9 +116,11 @@ type: raw
 - [MedRGAG 讲解（Agent智能体深度研究院）](videos/20260723-agent-deep-research-medrgag.md) — B 站对 MedRGAG 的 11 分钟中文讲解，把"信查到的还是信记得的"改写成"还缺什么知识"，并转述作者访谈
 - [RE-TRAC 讲解（Agent智能体深度研究院）](videos/20260724-agent-deep-research-re-trac.md) — B 站对 RE-TRAC 的 12 分钟中文讲解，补充了与 GAM 的对照和串行多轮的延迟问题
 - [PlugMem 讲解（Agent智能体深度研究院）](videos/20260726-agent-deep-research-plugmem.md) — B 站对 PlugMem 的 12 分钟中文讲解，主张"别存原文，存知识"，并主动提醒对手只在子集上跑
+- [MA-RAG 讲解（Agent智能体深度研究院）](videos/20260730-agent-deep-research-ma-rag.md) — B 站对 MA-RAG 的 11 分钟中文讲解，强调候选分歧从投票素材变成工具调用的输入，并点出共识不等于真值
 - [XRAG 讲解（Agent智能体深度研究院）](videos/20260801-agent-deep-research-xrag.md) — B 站对 XRAG 的 12 分钟中文讲解，把论文结论整理成搭 RAG 的排查顺序，并定位为方法之外的"测量层"
 - [SKILL.state 讲解（Agent智能体深度研究院）](videos/20260902-agent-deep-research-skill-state.md) — B 站对 SKILL.state 的 11 分钟中文讲解，补充了"模型提议、程序校验"的分工和历史另存的建议
 - [TokenPilot 讲解（Agent智能体深度研究院）](videos/20260904-agent-deep-research-tokenpilot.md) — B 站对 TokenPilot 的 12 分钟中文讲解，强调"看花了多少钱而不是省了多少 token"
+- [ExpRAG 讲解（Agent智能体深度研究院）](videos/20260911-agent-deep-research-exprag.md) — B 站对 ExpRAG 的 11 分钟中文讲解，按 ACL 正式版讲，把贡献归结为先问该和谁比，再问哪段经验有用
 - [MAGE 讲解（Agent智能体深度研究院）](videos/20260914-agent-deep-research-mage.md) — B 站对 MAGE 的 11 分钟中文讲解，用一次纠错过程说明超边的价值，并主动交代预印本身份和受控回放的局限
 - [FoG 讲解（Agent智能体深度研究院）](videos/20261101-agent-deep-research-fog.md) — B 站对 FoG 的 16 分钟中文讲解，用"歌手与获奖歌曲"一个例子贯穿，强调筛选时机比多留候选更关键
 - [Anthropic 记忆 blog 讲解（Agent智能体深度研究院）](videos/20261111-agent-deep-research-claude-memory.md) — B 站对 Anthropic 记忆 blog 的 12 分钟问答式讲解，把记忆讲成四层，并补了几组正文里没有的图中数字

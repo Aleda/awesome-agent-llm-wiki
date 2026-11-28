@@ -35,9 +35,17 @@
     88,
     -752
   ],
+  "wiki/concepts/case-based-experience-retrieval": [
+    -538,
+    -460
+  ],
   "wiki/concepts/confidence-adaptive-retrieval": [
     328,
     -220
+  ],
+  "wiki/concepts/conflict-guided-retrieval": [
+    -406,
+    -227
   ],
   "wiki/concepts/foresight-graph-retrieval": [
     -1121,
@@ -192,8 +200,8 @@
     -18
   ],
   "wiki/entities/huawei": [
-    761,
-    -67
+    530,
+    -138
   ],
   "wiki/entities/jack-clark": [
     85,
@@ -208,8 +216,8 @@
     -40
   ],
   "wiki/entities/microsoft": [
-    49,
-    -861
+    14,
+    -883
   ],
   "wiki/entities/mit": [
     -391,
@@ -264,8 +272,8 @@
     -226
   ],
   "wiki/entities/uw": [
-    -96,
-    -396
+    -137,
+    -439
   ],
   "wiki/entities/uw-madison": [
     -363,
@@ -331,6 +339,10 @@
     910,
     -174
   ],
+  "wiki/papers/202503-exprag": [
+    -226,
+    -588
+  ],
   "wiki/papers/202504-mem0": [
     790,
     -174
@@ -358,6 +370,10 @@
   "wiki/papers/202511-gam": [
     1049,
     -159
+  ],
+  "wiki/papers/202602-ma-rag": [
+    100,
+    -151
   ],
   "wiki/papers/202602-plugmem": [
     120,
@@ -475,6 +491,10 @@
     450,
     -578
   ],
+  "wiki/videos/20260730-agent-deep-research-ma-rag": [
+    -33,
+    -123
+  ],
   "wiki/videos/20260801-agent-deep-research-xrag": [
     -1044,
     -346
@@ -486,6 +506,10 @@
   "wiki/videos/20260904-agent-deep-research-tokenpilot": [
     108,
     -852
+  ],
+  "wiki/videos/20260911-agent-deep-research-exprag": [
+    -336,
+    -545
   ],
   "wiki/videos/20260914-agent-deep-research-mage": [
     1158,

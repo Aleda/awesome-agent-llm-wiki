@@ -39,6 +39,7 @@ relations:
 - MemGPT 引用 Lost in the Middle，作为长上下文模型用不好多出来的上下文的证据（[MemGPT](../papers/202310-memgpt.md) §1¶2），并据此选择在固定窗口上做内存层级，见[模型自管理上下文](model-managed-context.md)。
 - ACE 作者的看法方向相反：他们认为 LLM 与人不同，给长而详尽的上下文更有效，模型能自己挑出相关部分（[ACE](../papers/202510-ace.md) §1¶4），所以让 playbook 不断变长。ACE 没有引用 Lost in the Middle，也没有测条目在 playbook 里的位置是否影响效果。两篇的任务不同：Lost in the Middle 每题只有一个相关片段，ACE 的 playbook 里有很多条可能同时有用的策略。
 - 本库判断：ACE 自己的数据也没有证明越长越好。FiNER 上把 playbook 的修剪上限从 100K 降到 10K token，准确率是 78.3 和 78.6（[ACE](../papers/202510-ace.md) Tab. 21）。
+- MA-RAG 以长上下文退化和中段信息被忽略为理由，把上一轮的候选回答按评分降序排在提示词里（[MA-RAG](../papers/202602-ma-rag.md) §3.4¶1、[MA-RAG](../papers/202602-ma-rag.md) §3.4¶2）。它的消融比较的是排序与不排序（[MA-RAG](../papers/202602-ma-rag.md) §4.2¶4），排序同时改变了位置和写进提示的分数，所以这 1.6 个点不能单独算作位置效应。
 - 截至 2026-11，本库只有 Lost in the Middle 一份素材直接测量位置偏差，实验模型是 2023 年的 GPT-3.5-Turbo、Claude-1.3、MPT-30B-Instruct 和 LongChat-13B（[Lost in the Middle](../papers/202307-lost-in-the-middle.md) §2.2¶2、[Lost in the Middle](../papers/202307-lost-in-the-middle.md) §2.2¶3）。
 
 ## 开放问题

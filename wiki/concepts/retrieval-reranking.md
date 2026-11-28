@@ -34,6 +34,7 @@ relations:
 
 - 两个来源都认为初检结果不能直接用：XRAG 发现加重排在所有数据集上都稳定提升检索（[XRAG](../papers/202412-xrag.md) §5.1¶3），MedRGAG 也在检索阶段先用 MedCPT 重排器给各语料源的候选统一打分（[MedRGAG](../papers/202510-medrgag.md) §3.3¶2），附录 A 写明每个源 BM25 取 32 篇，重排后留 5 篇。
 - 分歧在于重排器能不能当最终的挑选器。XRAG 的候选全部来自检索，作者据此称重排性价比最高（[XRAG](../papers/202412-xrag.md) §5.4¶3）。MedRGAG 的候选一半是模型生成的文档，通用重排器挑出的 5 篇里生成文档占多数，作者认为排序模型天然给生成内容更高的相似度（[MedRGAG](../papers/202510-medrgag.md) §4.5¶4）；按知识覆盖挑选在三个数据集上都比 BGE 和 MedCPT 重排器准（[MedRGAG](../papers/202510-medrgag.md) Fig. 4）。
+- MA-RAG 把同一套 BM25 加 MedCPT 重排用在所有 RAG 基线上，以保证对比公平（[MA-RAG](../papers/202602-ma-rag.md) §4¶4）；它的改进点不在重排，而在重排之前用什么查询去检索。
 - 本库判断：XRAG 的"性价比"按 token 算成立，按延迟算偏乐观，它报的 +11.8% 只含检索列，不含重排本身的耗时（[XRAG](../papers/202412-xrag.md) Tab. 12）。
 
 ## 开放问题

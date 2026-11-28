@@ -121,6 +121,10 @@ NVIDIA 的桌面级 AI 计算机，128GB 统一内存。You don't need long cont
 
 基于《老友记》《生活大爆炸》《办公室》剧本构建的长期多方对话问答数据集，覆盖 1,300 个会话；A-MEM 论文用它作 LoCoMo 之外的第二个评测集。
 
+## DischargeQA
+
+ExpRAG 论文基于 MIMIC-IV 构建的出院问答 benchmark，共 1,280 题：诊断推断 436 题、用药推断 444 题（多选，选全才算对）、出院指导 400 题（单选）。背景只给决策时刻之前的病历内容，避免泄露答案。
+
 ## DPO
 
 Direct Preference Optimization，直接用偏好对训练语言模型的方法，不单独训练奖励模型、也不跑强化学习。
@@ -148,6 +152,10 @@ Patronus AI 发布的金融问答 benchmark，问题基于美国上市公司的 
 ## FiNER
 
 Loukas 等 2022 年发布的金融命名实体识别 benchmark：给 XBRL 财务文档里的 token 标注 139 种细粒度实体类型之一。ACE 论文用它和数值推理任务 Formula 测金融领域的上下文适应。
+
+## FLARE
+
+Forward-Looking Active REtrieval，Jiang 等 2023 年提出的自适应检索方法：先预测下一句，句中出现低置信 token 时用这句去检索，再重写这一句。MA-RAG 和 ExpRAG 都把它当作对照。
 
 ## FRAMES
 
@@ -249,9 +257,17 @@ Wu 等发表于 ICLR 2025 的聊天助手长期记忆 benchmark，500 道问题�
 
 Mostly Basic Python Problems，Google 2021 年发布的入门级 Python 编程 benchmark，按自然语言描述写函数，用单元测试判定。
 
+## MedCPT
+
+Jin 等 2023 年用 PubMed 检索日志训练的医学检索模型，包括检索器和交叉编码器重排器。MedRGAG 和 MA-RAG 都用它的重排器给 BM25 初检结果重新打分。
+
 ## MedQA
 
 Jin 等 2021 年发布的医学选择题 benchmark，题目来自美国执业医师资格考试（USMLE）等考试；MedRGAG 用的是英文测试集 MedQA-US，共 1,273 道四选一题。
+
+## MedXpertQA
+
+Zuo 等 2025 年发布的专家级医学选择题 benchmark，题干信息密集、选项多（Text 子集为十选一）。MA-RAG 用其中按身体系统切出的 1/5 共 490 题做测试。
 
 ## Mem-α
 
@@ -264,6 +280,10 @@ Yu 等 2025 年的工作，用强化学习训练一个记忆 agent，在固定�
 ## METR time horizon
 
 METR 提出的能力度量：在一组任务上，模型能以 50% 可靠度完成的任务，对应熟练的人需要多长时间。Anthropic 2026-09 的 blog 引述这一时长约每四个月翻一番。
+
+## MIMIC-IV
+
+美国 Beth Israel Deaconess 医学中心去标识化的电子病历数据库，含结构化的诊断、处方、操作表格和出院小结等文本，供研究申请使用。ExpRAG 用它当病例经验库。
 
 ## Mind2Web
 
@@ -280,6 +300,10 @@ NVIDIA 等 2022 年发布的开源 Minecraft AI 框架，含模拟环境和从 Y
 ## mini-swe-agent
 
 SWE-agent 团队发布的极简软件工程 agent harness：每轮只发一个 Bash 命令，动作和结果逐条追加进对话。You don't need long context 论文以它为基础 harness，并推广出面向非编程任务的 mini-agent。
+
+## ModernBERT
+
+Warner 等 2025 年发布的 BERT 类编码器，支持更长的输入。MA-RAG 用 1.49 亿参数的 ModernBERT-base 训练回答对错的评估器。
 
 ## MT-Bench
 
@@ -353,6 +377,10 @@ NVIDIA 发布的合成长上下文测试集，13 个任务，包括多种 needle
 
 Li 2023 年提出的提示词压缩方法：用小语言模型计算每个词、短语或句子的自信息，删掉信息量低的部分。LLMLingua 的直接前作和主要基线。
 
+## Self-Consistency
+
+Wang 等 2023 年提出的解码策略：对同一问题采样多条推理链，取出现次数最多的答案。MA-RAG 把它改成停止条件，候选不一致时再检索。
+
 ## Self-RAG
 
 Asai 等提出的检索增强方法：训练模型输出特殊的反思标记，自行判断是否需要检索、检索结果是否相关、回答是否有依据。XRAG 把它归为条件式编排。
@@ -392,6 +420,10 @@ Tool Augmented Language Models，Parisi 等 2022 年的工作，用自监督目�
 ## TBLite
 
 OpenThoughts-TBLite，由 OpenThoughts-Agent 团队发布的终端 agent benchmark，定位是便于快速迭代的高信号任务集。CLM 论文按 TerminalBench 2.1 的方式设置轮数、时限和评分。
+
+## TC-RAG
+
+Jiang 等 2025 年提出的医学 RAG 框架，把检索过程建模为带栈式记忆和状态变量的系统，由状态决定何时检索、检索什么。MA-RAG 把它列为最强的检索基线。
 
 ## TerminalBench
 

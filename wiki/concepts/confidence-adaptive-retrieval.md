@@ -29,6 +29,7 @@ relations:
 | 固定打分取回 | 无，近因、重要性、相关性等权相加（[Generative Agents](../papers/202304-generative-agents.md) §4.1¶7） | 不调 | 无 | 权重固定，见[记忆流与反思](memory-stream-reflection.md#开放问题) |
 | 熵加权选粒度 | 每种粒度相似度分布的熵（[MemGAS](../papers/202505-memgas.md) §2.3¶3） | 各粒度的权重 | 几乎为零 | 离逐题最优粒度仍有距离，LongMemEval-m 知识更新题 51.39 对 72.22（[MemGAS](../papers/202505-memgas.md) Tab. 7） |
 | 均值加熵决定快慢路径 | 探针检索的相似度均值和熵（[RF-Mem](../papers/202603-rf-mem.md) §2.1¶3） | 是否进入多轮聚类扩展 | 慢路径约多几毫秒（[RF-Mem](../papers/202603-rf-mem.md) Tab. 1） | 阈值随数据集和嵌入模型调；提升幅度小 |
+| 候选回答之间的分歧 | 多个完整回答在结论上是否一致（[MA-RAG](../papers/202602-ma-rag.md) §3.3¶2） | 是否再查一轮、查什么 | 每轮采样 8 个候选（[MA-RAG](../papers/202602-ma-rag.md) Tab. 3） | 不属于本概念，见[候选分歧驱动检索](conflict-guided-retrieval.md)；信号来自回答而不是检索分数 |
 | LLM 反思决定是否继续 | LLM 判断信息是否足够（[GAM](../papers/202511-gam.md) Fig. 1） | 是否再做一轮研究 | 每轮一次 LLM 调用，在线服务十几秒（[GAM](../papers/202511-gam.md) Tab. 5） | 不属于本概念，见[即时编译式记忆](just-in-time-memory.md)；信号更准但贵得多 |
 
 ## 共识与分歧

@@ -67,3 +67,7 @@ type: raw
 2026-11-28 录入素材 · papers/202412-xrag.md、papers/202610-fog.md、papers/202510-medrgag.md、videos/20260801-agent-deep-research-xrag.md、videos/20261101-agent-deep-research-fog.md、videos/20260723-agent-deep-research-medrgag.md
 2026-11-28 新建 · concepts/rag-component-evaluation.md、concepts/retrieval-reranking.md、concepts/iterative-retrieval.md、concepts/foresight-graph-retrieval.md、concepts/retrieval-generation-augmentation.md
 2026-11-28 更新 · concepts/confidence-adaptive-retrieval.md、concepts/agent-maintained-wiki.md（加挂 rag 主题）、glossary.md、index.md
+2026-11-28 更新 · concepts/learned-memory-update.md、papers/202605-memcoe.md（batch 3 评审勘误）
+2026-11-28 录入素材 · papers/202602-ma-rag.md、papers/202503-exprag.md、videos/20260730-agent-deep-research-ma-rag.md、videos/20260911-agent-deep-research-exprag.md
+2026-11-28 新建 · concepts/conflict-guided-retrieval.md、concepts/case-based-experience-retrieval.md
+2026-11-28 更新 · concepts/iterative-retrieval.md、concepts/confidence-adaptive-retrieval.md、concepts/retrieval-generation-augmentation.md、concepts/retrieval-reranking.md、concepts/long-context-position-bias.md、topics/rag.md、glossary.md、index.md
