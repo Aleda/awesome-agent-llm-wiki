@@ -2,12 +2,13 @@
 title: 按检索置信度自适应检索
 type: concept
 summary: 用一次检索的相似度分布（均值、熵）判断匹配是否可靠，据此调整粒度权重或检索深度，不靠 LLM 判断
-topics: [memory]
+topics: [memory, rag]
 aliases: [confidence-adaptive retrieval, uncertainty-guided retrieval, entropy-based retrieval routing, 熵路由, 检索路由, familiarity-gated retrieval, 熟悉度门控检索, dual-path memory retrieval, 快慢双路径检索, adaptive retrieval depth]
 added: 2026-11-28
 status: established
 relations:
   - { topic: memory, rel: part-of }
+  - { topic: rag, rel: part-of }
 ---
 
 ## 定义

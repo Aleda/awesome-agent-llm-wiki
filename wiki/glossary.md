@@ -109,6 +109,10 @@ CLM 论文（arXiv 2609.37725）提出的上下文管理诊断 benchmark，含 N
 
 chain-of-thought prompting，Wei 等 2022 年提出的提示方法：让模型在给出答案前先写出中间推理步骤。CoT-SC 是它的 self-consistency 变体，采样多条推理链后取多数答案。
 
+## CWQ
+
+ComplexWebQuestions，Talmor 和 Berant 2018 年在 WebQSP 基础上加入组合、比较、最高级等约束改写出的知识库问答 benchmark，答案在 Freebase 上，比 WebQSP 需要更多跳和更多分支。
+
 ## DGX Spark
 
 NVIDIA 的桌面级 AI 计算机，128GB 统一内存。You don't need long context 论文（arXiv 2611.05306）用它测本地部署时生成延迟和显存随上下文长度的变化。
@@ -136,6 +140,10 @@ You don't need long context 论文（arXiv 2611.05306）定义的成本估算：
 ## FEVER
 
 Thorne 等 2018 年发布的事实核验 benchmark：每条陈述按 Wikipedia 中能否找到依据，标为 SUPPORTS、REFUTES 或 NOT ENOUGH INFO。
+
+## FinanceBench
+
+Patronus AI 发布的金融问答 benchmark，问题基于美国上市公司的 SEC 文件。XRAG 整理的版本有 37,885 篇文档、覆盖 40 家公司，测试集 100 题。
 
 ## FiNER
 
@@ -184,6 +192,10 @@ OpenAI 2021 年发布的代码生成 benchmark：164 道 Python 函数题，按�
 ## HumanEvalFix
 
 OctoPack 工作发布的短代码修复 benchmark：要求模型修复带 bug 的函数，用单元测试判定，测试集 164 题，覆盖 Python、JavaScript、Java、Go、C++、Rust。
+
+## HyDE
+
+Hypothetical Document Embeddings，先让 LLM 按查询写一段假想答案，再用这段文字的向量去检索真实文档，让查询更接近被索引文档的写法。
 
 ## IMO-GradingBench
 
@@ -236,6 +248,10 @@ Wu 等发表于 ICLR 2025 的聊天助手长期记忆 benchmark，500 道问题�
 ## MBPP
 
 Mostly Basic Python Problems，Google 2021 年发布的入门级 Python 编程 benchmark，按自然语言描述写函数，用单元测试判定。
+
+## MedQA
+
+Jin 等 2021 年发布的医学选择题 benchmark，题目来自美国执业医师资格考试（USMLE）等考试；MedRGAG 用的是英文测试集 MedQA-US，共 1,273 道四选一题。
 
 ## Mem-α
 
@@ -337,6 +353,10 @@ NVIDIA 发布的合成长上下文测试集，13 个任务，包括多种 needle
 
 Li 2023 年提出的提示词压缩方法：用小语言模型计算每个词、短语或句子的自信息，删掉信息量低的部分。LLMLingua 的直接前作和主要基线。
 
+## Self-RAG
+
+Asai 等提出的检索增强方法：训练模型输出特殊的反思标记，自行判断是否需要检索、检索结果是否相关、回答是否有依据。XRAG 把它归为条件式编排。
+
 ## SGLang
 
 开源的 LLM 推理服务框架。它的 RadixAttention 用基数树管理 KV cache，让共享前缀的请求复用已算好的缓存。
@@ -388,6 +408,10 @@ Yuksekgonul 等 2025 年的通用提示优化器，把 LLM 生成的自然语言
 ## WebArena
 
 Zhou 等 2024 年的网页 agent benchmark，812 个任务分布在购物、GitLab 等 5 类站点，由 241 个意图模板实例化，用程序化检查判断任务是否完成。
+
+## WebQSP
+
+WebQuestionsSP，Yih 等 2016 年发布的知识库问答 benchmark，问题来自 Google 搜索建议，标注了 Freebase 上的语义解析和答案，多为一到两跳。
 
 ## WebShop
 

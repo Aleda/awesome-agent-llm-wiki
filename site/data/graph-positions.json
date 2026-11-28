@@ -1,67 +1,75 @@
 {
   "wiki/blogs/20260604-openai-dreaming": [
-    1037,
-    -94
+    957,
+    -410
   ],
   "wiki/blogs/20260918-anthropic-when-ai-builds-itself": [
-    143,
-    967
+    684,
+    698
   ],
   "wiki/blogs/20261106-anthropic-components-of-agent-memory": [
-    434,
-    517
+    545,
+    357
   ],
   "wiki/concepts/agent-computer-interface": [
     -246,
     -91
   ],
   "wiki/concepts/agent-maintained-wiki": [
-    692,
-    295
+    148,
+    -65
   ],
   "wiki/concepts/ai-rd-uplift-measurement": [
-    160,
-    795
+    614,
+    550
   ],
   "wiki/concepts/automated-ai-research": [
-    -135,
-    770
+    342,
+    701
   ],
   "wiki/concepts/bootstrapped-reasoning": [
-    17,
-    554
+    339,
+    438
   ],
   "wiki/concepts/cache-aware-context-management": [
     88,
     -752
   ],
   "wiki/concepts/confidence-adaptive-retrieval": [
-    754,
-    135
+    328,
+    -220
+  ],
+  "wiki/concepts/foresight-graph-retrieval": [
+    -1121,
+    -490
   ],
   "wiki/concepts/frequent-context-compaction": [
     -101,
     -696
   ],
   "wiki/concepts/human-bottleneck-in-ai-rd": [
-    260,
-    993
+    794,
+    651
   ],
   "wiki/concepts/interleaved-reasoning-acting": [
     -202,
     -140
   ],
+  "wiki/concepts/iterative-retrieval": [
+    -1089,
+    -84
+  ],
   "wiki/concepts/just-in-time-memory": [
-    1061,
-    267
+    1076,
+    -65
   ],
   "wiki/concepts/knowledge-centric-memory": [
-    646,
-    -315
+    514,
+    -491
   ],
   "wiki/concepts/learned-memory-update": [
-    1259,
-    -76
+    1165,
+    -460
   ],
   "wiki/concepts/long-context-position-bias": [
     37,
@@ -72,48 +80,60 @@
     -785
   ],
   "wiki/concepts/memory-consolidation": [
-    830,
-    196
+    849,
+    -69
   ],
   "wiki/concepts/memory-notes": [
-    -9,
-    -348
+    26,
+    -171
   ],
   "wiki/concepts/memory-overgeneralization": [
-    549,
-    188
+    581,
+    -9
   ],
   "wiki/concepts/memory-stream-reflection": [
-    562,
-    -17
+    547,
+    -194
   ],
   "wiki/concepts/model-managed-context": [
-    439,
-    -503
+    373,
+    -587
   ],
   "wiki/concepts/multi-agent-shared-memory": [
-    1237,
-    50
+    1145,
+    -252
   ],
   "wiki/concepts/multi-granularity-memory": [
-    1231,
-    115
+    1201,
+    -218
   ],
   "wiki/concepts/prompt-compression": [
     -248,
     -922
   ],
+  "wiki/concepts/rag-component-evaluation": [
+    -1128,
+    -142
+  ],
   "wiki/concepts/recursive-trajectory-compression": [
     -129,
     -1194
   ],
+  "wiki/concepts/retrieval-generation-augmentation": [
+    -1008,
+    -56
+  ],
+  "wiki/concepts/retrieval-reranking": [
+    -1206,
+    -304
+  ],
   "wiki/concepts/self-modifying-agent": [
-    -129,
-    1225
+    616,
+    1067
   ],
   "wiki/concepts/self-rewarding": [
-    -34,
-    594
+    323,
+    501
   ],
   "wiki/concepts/self-supervised-tool-learning": [
     -263,
@@ -124,16 +144,16 @@
     -852
   ],
   "wiki/concepts/skill-library": [
-    -564,
-    -97
+    -408,
+    398
   ],
   "wiki/concepts/sleep-time-consolidation": [
-    1246,
-    -14
+    1180,
+    -307
   ],
   "wiki/concepts/streaming-task-evaluation": [
-    -875,
-    229
+    -411,
+    780
   ],
   "wiki/concepts/structured-execution-state": [
     93,
@@ -148,12 +168,12 @@
     -599
   ],
   "wiki/concepts/verbal-reinforcement": [
-    -667,
-    -9
+    -507,
+    341
   ],
   "wiki/concepts/verifiable-coordinated-slowdown": [
-    110,
-    1235
+    815,
+    934
   ],
   "wiki/entities/alibaba": [
     51,
@@ -256,8 +276,8 @@
     690
   ],
   "wiki/papers/202203-star": [
-    28,
-    189
+    134,
+    137
   ],
   "wiki/papers/202210-react": [
     -124,
@@ -272,12 +292,12 @@
     -9
   ],
   "wiki/papers/202304-generative-agents": [
-    235,
-    -28
+    215,
+    -99
   ],
   "wiki/papers/202305-voyager": [
-    -276,
-    -160
+    -292,
+    129
   ],
   "wiki/papers/202307-lost-in-the-middle": [
     66,
@@ -288,36 +308,40 @@
     -929
   ],
   "wiki/papers/202310-memgpt": [
-    292,
-    -405
+    222,
+    -440
   ],
   "wiki/papers/202401-self-rewarding-language-models": [
-    -55,
-    280
+    120,
+    259
   ],
   "wiki/papers/202405-swe-agent": [
     -212,
     25
   ],
   "wiki/papers/202408-ai-scientist": [
-    -97,
-    637
+    296,
+    572
+  ],
+  "wiki/papers/202412-xrag": [
+    -1021,
+    -229
   ],
   "wiki/papers/202502-a-mem": [
-    919,
-    116
+    910,
+    -174
   ],
   "wiki/papers/202504-mem0": [
-    805,
-    79
+    790,
+    -174
   ],
   "wiki/papers/202505-darwin-godel-machine": [
-    -47,
-    707
+    378,
+    600
   ],
   "wiki/papers/202505-memgas": [
-    740,
-    22
+    718,
+    -150
   ],
   "wiki/papers/202510-ace": [
     73,
@@ -327,13 +351,17 @@
     1089,
     42
   ],
+  "wiki/papers/202510-medrgag": [
+    -928,
+    -146
+  ],
   "wiki/papers/202511-gam": [
-    1047,
-    173
+    1049,
+    -159
   ],
   "wiki/papers/202602-plugmem": [
-    337,
-    -590
+    120,
+    -655
   ],
   "wiki/papers/202602-re-trac": [
     -91,
@@ -344,20 +372,20 @@
     -745
   ],
   "wiki/papers/202603-rf-mem": [
-    844,
-    -39
+    817,
+    -168
   ],
   "wiki/papers/202605-memcoe": [
-    1174,
-    9
+    1119,
+    -354
   ],
   "wiki/papers/202606-tokenpilot": [
     -9,
     -828
   ],
   "wiki/papers/202608-mage": [
-    1105,
-    -42
+    1038,
+    -381
   ],
   "wiki/papers/202608-skill-state": [
     158,
@@ -367,17 +395,21 @@
     -74,
     -309
   ],
+  "wiki/papers/202610-fog": [
+    -1010,
+    -426
+  ],
   "wiki/papers/202611-memory-trap": [
-    176,
-    335
+    272,
+    241
   ],
   "wiki/papers/202611-you-dont-need-long-context": [
     -170,
     -489
   ],
   "wiki/podcasts/20261108-crossing-gu-yu": [
-    -994,
-    212
+    -618,
+    745
   ],
   "wiki/topics/agent": [
     0,
@@ -388,16 +420,20 @@
     -1000
   ],
   "wiki/topics/continual-learning": [
-    -1000,
-    0
+    -588,
+    809
   ],
   "wiki/topics/memory": [
-    1000,
-    0
+    951,
+    -309
+  ],
+  "wiki/topics/rag": [
+    -951,
+    -309
   ],
   "wiki/topics/rsi": [
-    0,
-    1000
+    588,
+    809
   ],
   "wiki/videos/20260510-agent-deep-research-agentswing": [
     116,
@@ -427,6 +463,10 @@
     981,
     -198
   ],
+  "wiki/videos/20260723-agent-deep-research-medrgag": [
+    -1048,
+    -148
+  ],
   "wiki/videos/20260724-agent-deep-research-re-trac": [
     -165,
     -1128
@@ -434,6 +474,10 @@
   "wiki/videos/20260726-agent-deep-research-plugmem": [
     450,
     -578
+  ],
+  "wiki/videos/20260801-agent-deep-research-xrag": [
+    -1044,
+    -346
   ],
   "wiki/videos/20260902-agent-deep-research-skill-state": [
     140,
@@ -446,6 +490,10 @@
   "wiki/videos/20260914-agent-deep-research-mage": [
     1158,
     93
+  ],
+  "wiki/videos/20261101-agent-deep-research-fog": [
+    -1060,
+    -533
   ],
   "wiki/videos/20261111-agent-deep-research-claude-memory": [
     545,

@@ -63,3 +63,7 @@ type: raw
 2026-11-28 录入素材 · blogs/20260604-openai-dreaming.md、blogs/20261106-anthropic-components-of-agent-memory.md、papers/202611-memory-trap.md、videos/20260611-agent-deep-research-openai-dreaming.md、videos/20261111-agent-deep-research-claude-memory.md、videos/20261118-agent-deep-research-memory-trap.md
 2026-11-28 新建 · concepts/memory-overgeneralization.md、concepts/agent-maintained-wiki.md、entities/openai.md
 2026-11-28 更新 · concepts/sleep-time-consolidation.md、concepts/memory-notes.md、topics/memory.md、glossary.md、index.md
+2026-11-28 新建 · topics/rag.md
+2026-11-28 录入素材 · papers/202412-xrag.md、papers/202610-fog.md、papers/202510-medrgag.md、videos/20260801-agent-deep-research-xrag.md、videos/20261101-agent-deep-research-fog.md、videos/20260723-agent-deep-research-medrgag.md
+2026-11-28 新建 · concepts/rag-component-evaluation.md、concepts/retrieval-reranking.md、concepts/iterative-retrieval.md、concepts/foresight-graph-retrieval.md、concepts/retrieval-generation-augmentation.md
+2026-11-28 更新 · concepts/confidence-adaptive-retrieval.md、concepts/agent-maintained-wiki.md（加挂 rag 主题）、glossary.md、index.md

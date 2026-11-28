@@ -2,12 +2,13 @@
 title: agent 维护的知识 wiki
 type: concept
 summary: agent 把原始材料持续整理成按主题组织、互相链接并与来源核对的页面，作为查找记忆时的导航图
-topics: [memory]
+topics: [memory, rag]
 aliases: [LLM wiki, LLM Wiki, knowledge wiki, memory wiki, wiki as memory representation, agent-maintained wiki, 知识 wiki, 知识页, 记忆 wiki]
 added: 2026-11-28
 status: emerging
 relations:
   - { topic: memory, rel: part-of }
+  - { topic: rag, rel: part-of }
   - { concept: knowledge-centric-memory, rel: alternative-to, note: "两者都在原始材料之上加一层整理过的知识；以知识为中心的记忆把内容拆成命题和处方作为检索单元，wiki 按主题成页、页间互链，主要用来给搜索指路，答题时仍回到原文" }
 ---
 
