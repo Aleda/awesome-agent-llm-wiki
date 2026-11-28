@@ -8,7 +8,7 @@ added: 2026-11-28
 status: emerging
 relations:
   - { topic: memory, rel: part-of }
-  - { concept: memory-consolidation, rel: alternative-to, note: 两者都要解决历史太长放不进上下文；写入时整合在写入时用 LLM 改写合并记忆，即时编译式记忆写入时只加备忘、不动原文，把加工推迟到请求时 }
+  - { concept: memory-consolidation, rel: alternative-to, note: 两者都要解决历史太长放不进上下文；写入时记忆整合在写入阶段就用 LLM 改写并合并记忆，即时编译式记忆写入时只加备忘、不动原文，把加工推迟到请求时 }
 ---
 
 ## 定义

@@ -12,7 +12,7 @@ Created (14):
 
 Updated (9 wiki pages + 4 anchors files):
 - Concepts: `frequent-context-compaction`, `prompt-compression`, `suffix-cache-reuse`, `model-managed-context`, `verbal-reinforcement`, `interleaved-reasoning-acting`
-- Topic `context` (concept map + two new 关键争论 bullets), `glossary.md` (+9 terms: BrowseComp, BrowseComp-ZH, HLE, Tongyi DeepResearch, τ-bench, PinchBench, Claw-Eval), `index.md`, `log.md`
+- Topic `context` (concept map + two new 关键争论 bullets), `glossary.md` (+7 terms: BrowseComp, BrowseComp-ZH, HLE, Tongyi DeepResearch, τ-bench, PinchBench, Claw-Eval), `index.md`, `log.md`
 - `sources/papers/{2603.27490,2608.26263,2606.17016,2602.02486}/anchors.md`: quote lines appended only. Each one was verified verbatim against `.cache/` with `scripts/lib/anchors.verify_against_fulltext`.
 - The NVIDIA paper page `202611-you-dont-need-long-context.md` was left unchanged, per the ruling.
 

@@ -8,7 +8,7 @@ added: 2026-11-28
 date: 2026-06-15
 url: https://arxiv.org/abs/2606.17016
 source_dir: sources/papers/2606.17016
-venue: EMNLP 2026
+venue: EMNLP 2026 Findings
 code: https://github.com/zjunlp/LightRSI
 by:
   - { name: Zhejiang University, role: org }
