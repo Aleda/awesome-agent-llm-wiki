@@ -45,6 +45,10 @@ type: raw
 - [多粒度记忆关联](concepts/multi-granularity-memory.md) — 同一段对话同时按会话、轮次、摘要、关键词存成多种粒度，并在粒度之间建关联，检索时不再只依赖一种切分
 - [按检索置信度自适应检索](concepts/confidence-adaptive-retrieval.md) — 用一次检索的相似度分布（均值、熵）判断匹配是否可靠，据此调整粒度权重或检索深度，不靠 LLM 判断
 - [即时编译式记忆](concepts/just-in-time-memory.md) — 离线只写轻量备忘并完整保存原始历史，请求到来时再由 agent 在原文上检索整合，现场拼出所需上下文
+- [学习式记忆更新](concepts/learned-memory-update.md) — 记忆怎样新增、改写、遗忘不再靠手写规则，而是从任务反馈里学出更新准则或训练更新策略
+- [睡眠期记忆整合](concepts/sleep-time-consolidation.md) — 交互时只把新记忆带时间戳追加，去重、合并、消解冲突等整合工作推到离线或后台批量进行
+- [以知识为中心的记忆](concepts/knowledge-centric-memory.md) — 把交互历史抽成事实命题和做事处方作为记忆单元建图，原始情景只作溯源证据，检索取回知识而非原文
+- [多 agent 共享记忆](concepts/multi-agent-shared-memory.md) — 多个 agent 共用一份外部记忆，保存协作过程、证据和纠错经过，并按每个角色的需要给出不同视图
 
 ## 论文
 
@@ -65,12 +69,16 @@ type: raw
 - [MemGAS](papers/202505-memgas.md) — 对话记忆同时存会话、轮次、摘要、关键词四种粒度，写入时用 GMM 建关联图，检索时按熵给粒度加权
 - [Darwin Gödel Machine](papers/202505-darwin-godel-machine.md) — coding agent 改写自身代码、实测后存档所有可用变体，SWE-bench 子集从 20% 到 50%
 - [ACE](papers/202510-ace.md) — 把上下文当作逐条积累的 playbook，只做增量更新避免整段重写塌缩，AppWorld 和金融任务上超过提示优化基线
+- [LightMem](papers/202510-lightmem.md) — 仿人类三段记忆：入口先压缩和按主题切分，攒够再总结，在线只追加，冲突整合放到离线并行做
 - [GAM](papers/202511-gam.md) — 离线只记轻量备忘、完整历史分页保存，请求来时由研究者 agent 多轮规划检索反思，现场拼出所需上下文
 - [RE-TRAC](papers/202602-re-trac.md) — 每轮搜索结束把轨迹压成结构化状态交给下一轮，多次独立尝试变成递进搜索，更准且只用约一半资源
+- [PlugMem](papers/202602-plugmem.md) — 把交互历史抽成事实命题和做事处方两类知识建图，原始情景只作溯源证据，同一模块不改就用于三类任务
 - [AgentSwing](papers/202603-agentswing.md) — 上下文超阈值时并行展开三种管理策略各走几步，再由模型选一条，长程网页搜索上超过所有单一策略
 - [RF-Mem](papers/202603-rf-mem.md) — 先探针检索看相似度均值和熵，熟悉就一次 top-K，不熟悉才在嵌入空间里聚类、混合查询多轮扩展
+- [MemCoE](papers/202605-memcoe.md) — 先用对比反馈把记忆更新提示词优化成全局准则，再固定准则用过程奖励加 RL 训练记忆更新策略
 - [TokenPilot](papers/202606-tokenpilot.md) — 稳定提示词前缀、入口处精简工具输出、按残余价值保守清理历史，让上下文管理不打碎前缀缓存
 - [SKILL.state](papers/202608-skill-state.md) — 每步只给模型技能说明、结构化状态和最新观察，推理用完即丢，长程任务 token 降一个量级且更准
+- [MAGE](papers/202608-mage.md) — 多 agent 共享记忆存成带双时间戳的异构超图，协作、证据、纠错作为一等超边，按角色检索并管理版本与生命周期
 - [Context Language Models](papers/202609-context-language-models.md) — 把实时上下文镜像成文件，让模型用 Bash 自由编辑，长程任务上更准也更省算力
 - [You don't need long context](papers/202611-you-dont-need-long-context.md) — 频繁压缩加按需读取，把上下文压到 16K–48K，长程和长输入任务基本不掉点
 
@@ -83,10 +91,14 @@ type: raw
 - [AgentSwing 讲解（Agent智能体深度研究院）](videos/20260510-agent-deep-research-agentswing.md) — B 站对 AgentSwing 的 8 分钟中文讲解，补充了与 AgentFold 的层级对比和延迟代价
 - [MemGAS 讲解（Agent智能体深度研究院）](videos/20260517-agent-deep-research-memgas.md) — B 站对 MemGAS 的 9 分钟中文讲解，补充了与知识图谱 RAG、技能图的区别和落地风险
 - [RF-Mem 讲解（Agent智能体深度研究院）](videos/20260518-agent-deep-research-rf-mem.md) — B 站对 RF-Mem 的 9 分钟中文讲解，强调"按需慢"并把它和 MemGAS 放成检索层与索引层的互补
+- [MemCoE 讲解（Agent智能体深度研究院）](videos/20260519-agent-deep-research-memcoe.md) — B 站对 MemCoE 的 13 分钟中文讲解，强调记忆失败多是更新规则问题，并点出 LLM 打分奖励的风险
 - [GAM 讲解（Agent智能体深度研究院）](videos/20260520-agent-deep-research-gam.md) — B 站对 GAM 的 9 分钟中文讲解，用律所查档类比 JIT 记忆，把 MemGAS、RF-Mem、GAM 排成一条线
+- [LightMem 讲解（Agent智能体深度研究院）](videos/20260522-agent-deep-research-lightmem.md) — B 站对 LightMem 的 9 分钟中文讲解，主线是"记得更有选择"，没提到离线更新后准确率反而下降
 - [RE-TRAC 讲解（Agent智能体深度研究院）](videos/20260724-agent-deep-research-re-trac.md) — B 站对 RE-TRAC 的 12 分钟中文讲解，补充了与 GAM 的对照和串行多轮的延迟问题
+- [PlugMem 讲解（Agent智能体深度研究院）](videos/20260726-agent-deep-research-plugmem.md) — B 站对 PlugMem 的 12 分钟中文讲解，主张"别存原文，存知识"，并主动提醒对手只在子集上跑
 - [SKILL.state 讲解（Agent智能体深度研究院）](videos/20260902-agent-deep-research-skill-state.md) — B 站对 SKILL.state 的 11 分钟中文讲解，补充了"模型提议、程序校验"的分工和历史另存的建议
 - [TokenPilot 讲解（Agent智能体深度研究院）](videos/20260904-agent-deep-research-tokenpilot.md) — B 站对 TokenPilot 的 12 分钟中文讲解，强调"看花了多少钱而不是省了多少 token"
+- [MAGE 讲解（Agent智能体深度研究院）](videos/20260914-agent-deep-research-mage.md) — B 站对 MAGE 的 11 分钟中文讲解，用一次纠错过程说明超边的价值，并主动交代预印本身份和受控回放的局限
 - [You don't need long context 讲解（Agent智能体深度研究院）](videos/20261116-agent-deep-research-you-dont-need-long-context.md) — B 站对 NVIDIA 短上下文论文的 8 分钟中文讲解，补充了单动作压缩的成本算法和需要综合全文时的边界
 - [CLM 讲解（Agent智能体深度研究院）](videos/20261125-agent-deep-research-clm.md) — B 站对 CLM 论文的 13 分钟中文讲解，补充了分层组合与落地风险的看法
 

@@ -24,6 +24,7 @@ relations:
 - Generative Agents 的反思也是把经验写成文字再读回，但存的是对人和事的推断，服务于角色可信度（[Generative Agents](../papers/202304-generative-agents.md) §6.1¶1），所以单独建为[记忆流与反思](memory-stream-reflection.md)，不挂到这一页。
 - Reflexion（2023-03）早于本页的全部来源，按全文核对（2026-11-27）后不算这一页的最早来源，单独建为[语言反馈强化](verbal-reinforcement.md)。它也把从成败反馈得到的教训写成文字、不改权重，但所有实验都在同一任务的多次尝试之间读回反思（[Reflexion](../papers/202303-reflexion.md) §4.1¶1、[Reflexion](../papers/202303-reflexion.md) §4.2¶3），记忆只留最近 1–3 条（[Reflexion](../papers/202303-reflexion.md) §3¶6），论文没有测反思能否帮到其他任务。这一页要求笔记留给之后的其他任务，所以两页用 `alternative-to` 相连；跨任务复用反思，就是从那一页走到这一页的那一步。
 - Voyager 的[技能库](skill-library.md)也把经验留给之后的任务，但存的是通过验证的可执行代码（[Voyager](../papers/202305-voyager.md) §2.2¶1），检索后直接调用，不由模型读后自己执行，所以单独建页，两页用 `alternative-to` 相连，比较放在下面的设计空间里。
+- PlugMem 的处方（2026-11-28 按全文核对）属于这一页的思路：从轨迹里归纳出与环境无关的做事流程，留给之后同模板的任务（[PlugMem](../papers/202602-plugmem.md) §3.1.2¶3），WebArena 离线购物成功率从 43.6 到 58.4（[PlugMem](../papers/202602-plugmem.md) Tab. 5）。它的贡献是把处方和事实命题放进同一套以知识为单元的图，所以另建[以知识为中心的记忆](knowledge-centric-memory.md)，这里只挂 `supports`。注意离线集的提升里有人工示范的贡献，不加示范时为 52.3（[PlugMem](../papers/202602-plugmem.md) Tab. 8）。
 - [模型自管理上下文](model-managed-context.md)里 CLM 的 notes 角色记的是当前任务的进度，任务结束就不再需要，与这里跨任务留存的笔记不同。
 
 ## 演化

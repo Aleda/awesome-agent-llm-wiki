@@ -56,3 +56,6 @@ type: raw
 2026-11-28 录入素材 · papers/202505-memgas.md、papers/202603-rf-mem.md、papers/202511-gam.md、videos/20260517-agent-deep-research-memgas.md、videos/20260518-agent-deep-research-rf-mem.md、videos/20260520-agent-deep-research-gam.md
 2026-11-28 新建 · concepts/multi-granularity-memory.md、concepts/confidence-adaptive-retrieval.md、concepts/just-in-time-memory.md、entities/huawei.md
 2026-11-28 更新 · concepts/memory-consolidation.md、topics/memory.md、glossary.md、index.md
+2026-11-28 录入素材 · papers/202605-memcoe.md、papers/202510-lightmem.md、papers/202602-plugmem.md、papers/202608-mage.md、videos/20260519-agent-deep-research-memcoe.md、videos/20260522-agent-deep-research-lightmem.md、videos/20260726-agent-deep-research-plugmem.md、videos/20260914-agent-deep-research-mage.md
+2026-11-28 新建 · concepts/learned-memory-update.md、concepts/sleep-time-consolidation.md、concepts/knowledge-centric-memory.md、concepts/multi-agent-shared-memory.md
+2026-11-28 更新 · concepts/memory-consolidation.md、concepts/memory-notes.md、concepts/multi-granularity-memory.md、concepts/prompt-compression.md、topics/memory.md、glossary.md、index.md

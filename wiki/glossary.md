@@ -45,6 +45,10 @@ Trivedi 等 2024 年发布的 agent benchmark：在模拟的邮件、文件系�
 
 2023 年流行的开源 agent 工具：把高层目标分解成多个子目标，再用 ReAct 式循环逐个执行。Voyager 论文把它改写成 Minecraft 里的基线。
 
+## AWM
+
+Agent Workflow Memory（Wang 等，2024），web agent 从过去的轨迹里归纳出可复用的工作流存进记忆，任务完成后再更新。PlugMem 把它作为 WebArena 上的任务专用记忆基线。
+
 ## BBH
 
 BIG-Bench Hard，从 BIG-Bench 中挑出的 23 个较难子任务、约 6,500 道题，常用于评测思维链提示下的语言和符号推理。
@@ -181,6 +185,10 @@ Petroni 等 2019 年发布的事实知识探测 benchmark：把事实写成缺�
 
 Reflexion 论文发布的代码生成环境：40 道 LeetCode 困难题，均在 2022-10-08 之后发布，覆盖 19 种编程语言。
 
+## LiCoMemory
+
+Huang 等 2026 年的对话记忆方法，按实体在图上检索并取回原始对话块。PlugMem 把它作为 LongMemEval 上的任务专用基线，只在 100 条子集上评测。
+
 ## Llama 2
 
 Meta 2023 年发布的开放权重大语言模型系列，有 7B、13B、70B 等规模，另有对话微调版 Llama 2-Chat。
@@ -208,6 +216,14 @@ Wu 等发表于 ICLR 2025 的聊天助手长期记忆 benchmark，500 道问题�
 ## MBPP
 
 Mostly Basic Python Problems，Google 2021 年发布的入门级 Python 编程 benchmark，按自然语言描述写函数，用单元测试判定。
+
+## Mem-α
+
+Wang 等 2025 年的工作（arXiv 2509.25911），用强化学习训练记忆构建策略。MemCoE 把它作为 RL 记忆代理基线，用 Qwen3-4B。
+
+## MemAgent
+
+Yu 等 2025 年的工作，用强化学习训练一个记忆 agent，在固定长度的上下文里有选择地保留和覆盖长对话历史。MemCoE 把它作为 RL 记忆代理基线；GAM 用的 HotpotQA 记忆评测版也由它整理。
 
 ## METR time horizon
 
@@ -277,6 +293,10 @@ Jiang 等发表于 COLM 2025 的个性化记忆 benchmark，模拟用户与 LLM 
 
 Aider 团队维护的编程 benchmark，题目涵盖 C++、Go、Java、JavaScript、Python、Rust 等多种语言，多数题要在单个文件里从零实现解法；排行榜报告 pass@2。
 
+## PrefEval
+
+评测 LLM 能否在长的多会话对话里推断、取回并遵循用户偏好的 benchmark，覆盖 20 个日常话题、1,000 个偏好与查询对，有生成和四选一两种形式。MemCoE 用四选一形式，在偏好和提问之间插入 50 轮无关对话。
+
 ## prefix-reuse FLOPs
 
 CLM 论文定义的推理成本指标：按带前缀缓存的推理服务计算整条轨迹的理论 FLOPs，包括解码、预填，以及上下文中段被编辑后从第一个不匹配位置起的重预填。
@@ -333,9 +353,17 @@ OpenThoughts-TBLite，由 OpenThoughts-Agent 团队发布的终端 agent benchma
 
 评测 agent 在终端环境中完成任务的 benchmark，也写作 Terminal-Bench。每个任务在容器里运行，agent 通过命令行操作，由任务附带的测试脚本判定是否完成。
 
+## TextGrad
+
+Yuksekgonul 等 2025 年的通用提示优化器，把 LLM 生成的自然语言批评当作"梯度"迭代改写提示词。
+
 ## Tongyi DeepResearch
 
 阿里巴巴通义实验室发布的开源深度搜索 agent 模型，常用版本为 30B 总参数、3B 激活参数的 MoE 模型（Tongyi-DeepResearch-30B-A3B）。
+
+## WebArena
+
+Zhou 等 2024 年的网页 agent benchmark，812 个任务分布在购物、GitLab 等 5 类站点，由 241 个意图模板实例化，用程序化检查判断任务是否完成。
 
 ## WebShop
 

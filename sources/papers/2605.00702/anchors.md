@@ -49,3 +49,18 @@
 - Tab. 10 — Category-wise macro F1 (%) on PersonaBench for the six-user subset under different noise rates injected into the memory
 - Tab. 11 — Comparison with different post-training methods on PersonaMem 32K memory corpus data.
 - Tab. 12 — Comparison with prompt optimization methods on PersonaMem (32K).
+- §1¶2: "When guided by only simple instructions and optimized with sparse and delayed outcome-level rewards, the policy is weakly constrained and faces a large action space, making exploration and long-horizon optimization challenging."
+- §1¶4: "Crucially, the first stage induces a guideline that defines a stable set of memory operations, effectively constraining the action space explored by the policy."
+- §4.1¶2: "The resulting natural-language contrastive reflection serves as a textual gradient"
+- §4.1¶3: "that identifies common failure patterns and consolidates them into a guideline-level modification proposal"
+- §4.2¶2: "we parse the model output and prompt LLM to score whether the update strictly follows the prescribed output format (e.g., required fields, tags, and structure)"
+- §5.1¶3: "During training, we use retrieved dialogues as context to reduce computation when learning memory evolution; during inference, we feed the full dialogue history as context."
+- §5.1¶2: "All baselines are implemented on top of the same backbone and evaluated under the same data split and hyperparameter setup for a fair comparison."
+- §5.4¶1: "our approach internalizes extraction, update, and forgetting behaviors into the model’s memory evolution process"
+- §5.5¶1: "indicating that the learned guideline captures model-agnostic memory-update principles rather than overfitting to a specific LLM"
+- §5.6¶1: "vanilla RAG degrades as K increases and even drop below Empty Memory"
+- §5.7¶1: "effective memory evolution requires a moderate per-round token budget that avoids both excessive update frequency and overly complex single-step contexts"
+- §5.8¶1: "reaching 53.28 on 32K and 43.76 on 128K, which corresponds to relative improvements of +10.4% and +11.3% over the manual prompt"
+- §6¶2: "the second-stage optimization relies on an LLM-based scorer to provide guideline-aligned process rewards, which makes performance sensitive to scorer reliability"
+- §6¶3: "persistent memory could be used to over-collect user information or to enable unwanted profiling"
+- §1¶3: "Prefrontal regions dynamically select and configure an appropriate schema based on the current context"

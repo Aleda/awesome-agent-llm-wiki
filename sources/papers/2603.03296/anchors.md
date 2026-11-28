@@ -41,3 +41,16 @@
 - Tab. 18 — Token Cost Statistics on WebArena. (k̃ tokens per sample)
 - Tab. 19 — Task Adaptation on the multi-session subset of LongMemEval.
 - Tab. 20 — Example of PlugMem with manual instructions.
+- §1¶2: "Memories that are truly useful for decision-making are typically condensed and abstract forms of knowledge, whereas raw memories are verbose, episodic, and dominated by low-level information."
+- §1¶5: "our memory graph operates on knowledge units (i.e., propositions and prescriptions) which form the fundamental units of memory access and manipulation"
+- §3.1¶2: "episodic memory captures concrete interaction traces and serves primarily as verifiable evidence rather than directly actionable knowledge"
+- §3.1.1¶2: "we explicitly formalize episodic memory at the step level by mapping each interaction into a structured tuple"
+- §3.1.2¶2: "the module uses an LLM to extract a set of atomic propositions that describe salient facts implied by the interaction"
+- §3.1.2¶3: "the prescription specifies an environment-agnostic action workflow that captures the key steps and cause-effect patterns required for successful execution"
+- §3.2¶3: "Only low-level nodes are retained as candidates, while high-level nodes serve exclusively as intermediate traversal signals."
+- §3.3¶1: "distilling the shared signal across messages into a single actionable summary"
+- §3.4¶1: "The benchmark evaluations in the main paper primarily evaluate the create and retrieve operations."
+- §4.1¶1: "We define the Decision Information Gain as point-wise mutual information"
+- §4.4¶1: "Overall, retrieval determines whether memory helps, structuring determines what can be retrieved, and reasoning determines how efficiently retrieved memory can be used."
+- §4.5¶3: "We then augment the memory module with a small number of high-quality human demonstrations"
+- §4.6¶2: "task-specific memory approaches and heuristics can be naturally layered on top of PlugMem , rather than viewed as alternatives to it"

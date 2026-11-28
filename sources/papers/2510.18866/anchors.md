@@ -32,3 +32,19 @@
 - Tab. 7 — Category-wise Accuracy . Accuracy (%) by method across question types.
 - Tab. 8 — The impact of LightMem compression ratio r and STM buffer threshold th is reported here.
 - Tab. 9 — The impact of LightMem’s compression ratio (r) and STM buffer threshold (th).
+- §1¶3: "memory updates and forgetting are usually performed directly during inference and task execution"
+- §1¶5: "Crucially, this decouples expensive memory maintenance from real-time inference, enabling reflective, high-fidelity updates without introducing latency."
+- §2.2¶4: "enforcing strict real-time updates at test time incurs significant latency"
+- §3.1¶2: "we treat the compression process as a binary token classification task"
+- §3.1¶3: "We define the final segmentation boundaries as the intersection of attention-based boundaries"
+- §3.2¶1: "topic-constrained input granularity minimizes API calls to the greatest extent while preserving summarization accuracy and maintaining stable system performance"
+- §3.3¶1: "we further impose the constraint that only entries with later timestamps are allowed to update earlier ones"
+- §3.3¶2: "Since the update targets are independent across queues, updates can be executed in parallel, thereby greatly reducing the total latency."
+- §5.1¶1: "the entire dialogue history is fed and processed at the turn level, one turn at a time"
+- §5.1¶3: "The retrieval and usage stage is not our focus"
+- §5.2¶1: "For a fair comparison, all efficiency metrics for LightMem in the following analysis refer to the combined online and offline costs."
+- §5.3¶1: "When compression ratio r ranges from 50%–80%, compressed and uncompressed performance are comparable"
+- §5.4¶2: "removing the topic segmentation submodule slightly improves efficiency but significantly harms accuracy, causing a 6.3% drop for GPT and 5.4% for Qwen"
+- §5.5¶1: "the ideal setting for maximizing task accuracy requires careful tuning"
+- §5.6¶1: "an LLM might incorrectly interpret them as a conflict and delete the older memory entry, leading to irreversible information loss"
+- §7¶1: "we plan to accelerate LightMem’s update phase via offline pre-computed KV caches"
