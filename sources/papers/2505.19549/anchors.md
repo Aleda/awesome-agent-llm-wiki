@@ -41,3 +41,13 @@
 - Tab. 10 — Comparison of Methods at Same Token Cost.
 - Tab. 11 — Retrieval Performance based on different retriever on LoCoMo.
 - Tab. 12 — QA performance comparison of different models across various base generators (GPT4o-Mini, Qwen-3 8B, and Qwen-3 1.
+- §1¶4: "This single-scale paradigm fails to model cross-granular interactions between memory units, resulting in retrieving only partial useful information."
+- §1¶5: "When new memory is updated, a Gaussian Mixture Model is employed to cluster historical memories into an accept set (relevant) and a reject set (irrelevant)."
+- §2.2¶3: "This process mimics human-like memory consolidation by selectively reinforcing contextually related memories."
+- §2.3¶3: "This formulation ensures that granularities with lower entropy (indicating higher certainty) are assigned greater weights."
+- §2.4¶1: "This propagates relevance signals through the graph structure, emphasizing memories that are both directly relevant to the query and densely connected to other high-value memories."
+- §2.4¶2: "To minimize noise and eliminate redundancy in the retrieved multi-granularity memories, we employ an LLM-based filtering mechanism."
+- §3.1¶3: "A consistent top-3 session retrieval setting is applied across all models for fair comparison"
+- §3.2¶2: "we keep average tokens and latency close to lightweight retrievers and below HippoRAG2 and A-Mem"
+- §3.3¶1: "Notably, the combined absence of all components leads to the most significant drop, with the F1 score plummeting from 20.38 to 13.78, and Recall@3 decreasing from 78.51 to 71.06."
+- §3.4¶3: "performance declines at higher Top-K levels, suggesting that the longer context introduces noise"

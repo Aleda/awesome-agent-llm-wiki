@@ -23,6 +23,10 @@
     88,
     -752
   ],
+  "wiki/concepts/confidence-adaptive-retrieval": [
+    754,
+    135
+  ],
   "wiki/concepts/frequent-context-compaction": [
     -101,
     -696
@@ -34,6 +38,10 @@
   "wiki/concepts/interleaved-reasoning-acting": [
     -202,
     -140
+  ],
+  "wiki/concepts/just-in-time-memory": [
+    1061,
+    267
   ],
   "wiki/concepts/long-context-position-bias": [
     37,
@@ -58,6 +66,10 @@
   "wiki/concepts/model-managed-context": [
     439,
     -503
+  ],
+  "wiki/concepts/multi-granularity-memory": [
+    1231,
+    115
   ],
   "wiki/concepts/prompt-compression": [
     -248,
@@ -126,6 +138,10 @@
   "wiki/entities/google": [
     87,
     -18
+  ],
+  "wiki/entities/huawei": [
+    761,
+    -67
   ],
   "wiki/entities/jack-clark": [
     85,
@@ -263,9 +279,17 @@
     -47,
     707
   ],
+  "wiki/papers/202505-memgas": [
+    740,
+    22
+  ],
   "wiki/papers/202510-ace": [
     73,
     -232
+  ],
+  "wiki/papers/202511-gam": [
+    1047,
+    173
   ],
   "wiki/papers/202602-re-trac": [
     -91,
@@ -274,6 +298,10 @@
   "wiki/papers/202603-agentswing": [
     13,
     -745
+  ],
+  "wiki/papers/202603-rf-mem": [
+    844,
+    -39
   ],
   "wiki/papers/202606-tokenpilot": [
     -9,
@@ -318,6 +346,18 @@
   "wiki/videos/20260510-agent-deep-research-agentswing": [
     116,
     -683
+  ],
+  "wiki/videos/20260517-agent-deep-research-memgas": [
+    881,
+    39
+  ],
+  "wiki/videos/20260518-agent-deep-research-rf-mem": [
+    1003,
+    99
+  ],
+  "wiki/videos/20260520-agent-deep-research-gam": [
+    1164,
+    179
   ],
   "wiki/videos/20260724-agent-deep-research-re-trac": [
     -165,

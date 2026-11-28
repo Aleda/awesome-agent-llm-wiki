@@ -51,3 +51,16 @@
 - Tab. 15 — Retrieval performance comparison under different recollection strategies.
 - Tab. 16 — Retrieval performance under full exploration.
 - Tab. 17 — Routing statistics and retrieval performance across different embedding models.
+- §1¶3: "Importantly, humans regulate these two processes via the familiarity signal: high confidence sustains reliance on familiarity, whereas decreasing familiarity and rising uncertainty prompt the shift to recollection"
+- §1¶4: "retrieval strategies remain dominated by embedding-based one-shot top-K search"
+- §1¶5: "The process is explicitly bounded by beam width, fanout, and maximum rounds, ensuring controllable computation."
+- §2.1¶3: "low entropy, indicating concentrated evidence, selects Familiarity , whereas high entropy, reflecting uncertainty, triggers Recollection"
+- §2.3¶4: "uses residual to maintain original query information"
+- §3.1¶3: "our comparisons are restricted to retrieval-only methods to ensure fairness: all systems operate on the same memory vectors."
+- §3.2¶2: "As the memory grows, Full Context deteriorates sharply, reaching 0.3231 at 128K and becoming out of context at 1M"
+- §3.2¶4: "Compared to always-on recollection, RF-Mem improves overall accuracy while reducing latency"
+- §3.3¶3: "Familiarity excels on fact-centric queries such as Basic Information and Preference Easy, where direct surface similarity suffices."
+- §3.4.1¶1: "RF-Mem does not compete with summarization- or graph-based memory banks, but instead complements them"
+- §3.4.1¶2: "it narrows the performance drop under the summary index compared to single-path baselines"
+- §4¶3: "Although differing in representation, these methods share a common assumption: retrieval remains static."
+- §5¶1: "scales reliably to million-entry corpora"

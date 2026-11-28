@@ -53,3 +53,6 @@ type: raw
 2026-11-28 录入素材 · papers/202603-agentswing.md、papers/202608-skill-state.md、papers/202606-tokenpilot.md、papers/202602-re-trac.md、videos/20260510-agent-deep-research-agentswing.md、videos/20260902-agent-deep-research-skill-state.md、videos/20260904-agent-deep-research-tokenpilot.md、videos/20260724-agent-deep-research-re-trac.md、videos/20261116-agent-deep-research-you-dont-need-long-context.md
 2026-11-28 新建 · concepts/lookahead-context-routing.md、concepts/structured-execution-state.md、concepts/cache-aware-context-management.md、concepts/recursive-trajectory-compression.md、entities/alibaba.md
 2026-11-28 更新 · concepts/frequent-context-compaction.md、concepts/prompt-compression.md、concepts/suffix-cache-reuse.md、concepts/model-managed-context.md、concepts/verbal-reinforcement.md、concepts/interleaved-reasoning-acting.md、topics/context.md、glossary.md、index.md
+2026-11-28 录入素材 · papers/202505-memgas.md、papers/202603-rf-mem.md、papers/202511-gam.md、videos/20260517-agent-deep-research-memgas.md、videos/20260518-agent-deep-research-rf-mem.md、videos/20260520-agent-deep-research-gam.md
+2026-11-28 新建 · concepts/multi-granularity-memory.md、concepts/confidence-adaptive-retrieval.md、concepts/just-in-time-memory.md、entities/huawei.md
+2026-11-28 更新 · concepts/memory-consolidation.md、topics/memory.md、glossary.md、index.md

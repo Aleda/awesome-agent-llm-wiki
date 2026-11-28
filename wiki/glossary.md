@@ -49,6 +49,10 @@ Trivedi 等 2024 年发布的 agent benchmark：在模拟的邮件、文件系�
 
 BIG-Bench Hard，从 BIG-Bench 中挑出的 23 个较难子任务、约 6,500 道题，常用于评测思维链提示下的语言和符号推理。
 
+## BM25
+
+经典的稀疏检索打分函数，按词频和逆文档频率给文档打分，擅长关键词精确匹配。GAM 把它作为研究者的三种检索工具之一。
+
 ## BrowseComp
 
 OpenAI 2025 年发布的网页浏览 benchmark，共 1,266 道答案简短但很难找的问题，agent 通常要几十到上百次搜索和访问网页才能找到证据。BrowseComp-Plus 是在它基础上配了固定语料库的版本。
@@ -155,7 +159,7 @@ Humanity's Last Exam，由大量领域专家编写的高难度学术问答 bench
 
 ## HotpotQA
 
-Yang 等 2018 年发布的多跳问答 benchmark，回答每个问题要综合两段或更多 Wikipedia 段落。ReAct 论文只给模型问题、不给支撑段落，指标为 exact match（EM）。
+Yang 等 2018 年发布的多跳问答 benchmark，回答每个问题要综合两段或更多 Wikipedia 段落。ReAct 论文只给模型问题、不给支撑段落，指标为 exact match（EM）。GAM 用的是 MemAgent 整理的记忆评测版，把支撑段落和干扰段落拼成 56K、224K、448K 三档长度，指标为 F1。
 
 ## HumanEval
 
@@ -188,6 +192,14 @@ Meta 2023 年发布的开放权重大语言模型系列，有 7B、13B、70B 等
 ## LoCoMo
 
 评测长期对话记忆的数据集（Maharana 等，2024），两人跨多次会话聊日常，每段对话配一组问答，按单跳、多跳、时间、开放域、对抗分类；也写作 LOCOMO。A-MEM 论文说对话平均约 9K token，Mem0 论文说约 26000 token。
+
+## Long-MT-Bench+
+
+Pan 等（SeCom，2025）从 MT-Bench+ 改造的长期对话记忆 benchmark，把五段连续会话拼成一段长对话并补充长程问题，共 11 段对话，没有检索标注。
+
+## LongMemEval
+
+Wu 等发表于 ICLR 2025 的聊天助手长期记忆 benchmark，500 道问题，分单会话、多会话、知识更新、时间推理等类型；-s 版每题约 50 段会话，-m 版约 500 段。
 
 ## LOONG
 
@@ -225,6 +237,10 @@ SWE-agent 团队发布的极简软件工程 agent harness：每轮只发一个 B
 
 Xu 等 2021 年发布的多会话对话数据集（MSC），由众包标注者扮演固定人设、跨五次会话聊天；MemGPT 论文在它之上加了第六次会话的问答来测记忆。
 
+## NarrativeQA
+
+Kočiský 等 2018 年发布的长文阅读理解 benchmark，输入是整本书或整部电影剧本。
+
 ## NaturalQuestions-Open
 
 Natural Questions 的开放域版本：问题来自真实的 Google 搜索查询，答案由人工从 Wikipedia 标注，评测时模型只拿到问题本身或检索到的段落。
@@ -244,6 +260,14 @@ Needle in a Haystack，在长篇无关文本的指定深度插入一句目标事
 ## perplexity
 
 困惑度，语言模型对一段文本的预测难度，等于平均负对数似然的指数；某个 token 的困惑度越低，说明模型越能根据前文猜到它。LLMLingua 用小模型的困惑度判断哪些 token 可以删掉。
+
+## PersonaBench
+
+Salesforce 发表于 ACL 2025 的个人信息检索 benchmark，合成用户的私有文档（和朋友的对话、与 AI 的对话、购物记录）配查询，测检索个人记忆的能力。
+
+## PersonaMem
+
+Jiang 等发表于 COLM 2025 的个性化记忆 benchmark，模拟用户与 LLM 的多轮会话历史，偏好随时间变化，以多选题测回答是否符合用户当前画像；RF-Mem 用了 32K、128K、1M 三种规模。
 
 ## PinchBench
 

@@ -42,6 +42,9 @@ type: raw
 - [结构化执行状态](concepts/structured-execution-state.md) — 每步只给模型技能说明、按模式定义的结构化状态和最新观察，模型提补丁、运行时校验合并，不保留对话历史
 - [缓存友好的上下文管理](concepts/cache-aware-context-management.md) — 把前缀缓存命中当作上下文管理的设计目标：稳定前缀、入口处精简、少动布局，按实际花费而非 token 数评价
 - [递归轨迹压缩](concepts/recursive-trajectory-compression.md) — 每轮尝试结束后把整条轨迹压成结构化状态，作为同一任务下一轮的起点，把独立重试变成递进搜索
+- [多粒度记忆关联](concepts/multi-granularity-memory.md) — 同一段对话同时按会话、轮次、摘要、关键词存成多种粒度，并在粒度之间建关联，检索时不再只依赖一种切分
+- [按检索置信度自适应检索](concepts/confidence-adaptive-retrieval.md) — 用一次检索的相似度分布（均值、熵）判断匹配是否可靠，据此调整粒度权重或检索深度，不靠 LLM 判断
+- [即时编译式记忆](concepts/just-in-time-memory.md) — 离线只写轻量备忘并完整保存原始历史，请求到来时再由 agent 在原文上检索整合，现场拼出所需上下文
 
 ## 论文
 
@@ -59,10 +62,13 @@ type: raw
 - [The AI Scientist](papers/202408-ai-scientist.md) — LLM 从想法、查新、写代码跑实验到写论文和自动评审一条龙做 ML 研究，每篇约 15 美元
 - [A-MEM](papers/202502-a-mem.md) — 仿 Zettelkasten 把每条记忆写成带标签的笔记，写入时自动建链并改写相关旧笔记
 - [Mem0](papers/202504-mem0.md) — 从每轮对话抽取事实，由 LLM 对相似旧记忆选择增删改，LOCOMO 上接近全文效果且延迟低得多
+- [MemGAS](papers/202505-memgas.md) — 对话记忆同时存会话、轮次、摘要、关键词四种粒度，写入时用 GMM 建关联图，检索时按熵给粒度加权
 - [Darwin Gödel Machine](papers/202505-darwin-godel-machine.md) — coding agent 改写自身代码、实测后存档所有可用变体，SWE-bench 子集从 20% 到 50%
 - [ACE](papers/202510-ace.md) — 把上下文当作逐条积累的 playbook，只做增量更新避免整段重写塌缩，AppWorld 和金融任务上超过提示优化基线
+- [GAM](papers/202511-gam.md) — 离线只记轻量备忘、完整历史分页保存，请求来时由研究者 agent 多轮规划检索反思，现场拼出所需上下文
 - [RE-TRAC](papers/202602-re-trac.md) — 每轮搜索结束把轨迹压成结构化状态交给下一轮，多次独立尝试变成递进搜索，更准且只用约一半资源
 - [AgentSwing](papers/202603-agentswing.md) — 上下文超阈值时并行展开三种管理策略各走几步，再由模型选一条，长程网页搜索上超过所有单一策略
+- [RF-Mem](papers/202603-rf-mem.md) — 先探针检索看相似度均值和熵，熟悉就一次 top-K，不熟悉才在嵌入空间里聚类、混合查询多轮扩展
 - [TokenPilot](papers/202606-tokenpilot.md) — 稳定提示词前缀、入口处精简工具输出、按残余价值保守清理历史，让上下文管理不打碎前缀缓存
 - [SKILL.state](papers/202608-skill-state.md) — 每步只给模型技能说明、结构化状态和最新观察，推理用完即丢，长程任务 token 降一个量级且更准
 - [Context Language Models](papers/202609-context-language-models.md) — 把实时上下文镜像成文件，让模型用 Bash 自由编辑，长程任务上更准也更省算力
@@ -75,6 +81,9 @@ type: raw
 ## 视频
 
 - [AgentSwing 讲解（Agent智能体深度研究院）](videos/20260510-agent-deep-research-agentswing.md) — B 站对 AgentSwing 的 8 分钟中文讲解，补充了与 AgentFold 的层级对比和延迟代价
+- [MemGAS 讲解（Agent智能体深度研究院）](videos/20260517-agent-deep-research-memgas.md) — B 站对 MemGAS 的 9 分钟中文讲解，补充了与知识图谱 RAG、技能图的区别和落地风险
+- [RF-Mem 讲解（Agent智能体深度研究院）](videos/20260518-agent-deep-research-rf-mem.md) — B 站对 RF-Mem 的 9 分钟中文讲解，强调"按需慢"并把它和 MemGAS 放成检索层与索引层的互补
+- [GAM 讲解（Agent智能体深度研究院）](videos/20260520-agent-deep-research-gam.md) — B 站对 GAM 的 9 分钟中文讲解，用律所查档类比 JIT 记忆，把 MemGAS、RF-Mem、GAM 排成一条线
 - [RE-TRAC 讲解（Agent智能体深度研究院）](videos/20260724-agent-deep-research-re-trac.md) — B 站对 RE-TRAC 的 12 分钟中文讲解，补充了与 GAM 的对照和串行多轮的延迟问题
 - [SKILL.state 讲解（Agent智能体深度研究院）](videos/20260902-agent-deep-research-skill-state.md) — B 站对 SKILL.state 的 11 分钟中文讲解，补充了"模型提议、程序校验"的分工和历史另存的建议
 - [TokenPilot 讲解（Agent智能体深度研究院）](videos/20260904-agent-deep-research-tokenpilot.md) — B 站对 TokenPilot 的 12 分钟中文讲解，强调"看花了多少钱而不是省了多少 token"
@@ -91,6 +100,7 @@ type: raw
 - [Anthropic](entities/anthropic.md) — 美国 AI 公司，开发 Claude 系列模型，本页同时收录 The Anthropic Institute 的素材
 - [California Institute of Technology](entities/caltech.md) — 美国加州理工学院，位于加州帕萨迪纳的私立研究型大学
 - [Google](entities/google.md) — 美国科技公司，本页同时收录 Google Research 和 Google DeepMind 参与的素材
+- [Huawei](entities/huawei.md) — 中国科技公司，本页同时收录华为诺亚方舟实验室参与的素材
 - [Jack Clark](entities/jack-clark.md) — Anthropic 联合创始人，长期负责政策工作，撰写 AI 周报 Import AI
 - [Massachusetts Institute of Technology](entities/mit.md) — 美国麻省理工学院，位于马萨诸塞州剑桥的私立研究型大学
 - [Mem0（公司）](entities/mem0.md) — 开发 AI agent 长期记忆层的公司，产品和论文都叫 Mem0
