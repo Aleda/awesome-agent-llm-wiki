@@ -49,9 +49,17 @@ Trivedi 等 2024 年发布的 agent benchmark：在模拟的邮件、文件系�
 
 BIG-Bench Hard，从 BIG-Bench 中挑出的 23 个较难子任务、约 6,500 道题，常用于评测思维链提示下的语言和符号推理。
 
+## BrowseComp
+
+OpenAI 2025 年发布的网页浏览 benchmark，共 1,266 道答案简短但很难找的问题，agent 通常要几十到上百次搜索和访问网页才能找到证据。BrowseComp-Plus 是在它基础上配了固定语料库的版本。
+
 ## BrowseComp-Plus
 
 在 OpenAI 的 BrowseComp 基础上构建的深度研究类 benchmark，为问题配了一个固定的文档语料库，agent 只在这个语料库里检索。语料固定后结果可以复现，也能把检索器的效果和 agent 的推理能力分开评估。
+
+## BrowseComp-ZH
+
+BrowseComp 的中文版本，题目针对中文网页环境编写，共 289 题。
 
 ## Claude Code
 
@@ -64,6 +72,10 @@ Anthropic 以预览形式提供的模型，2026 年发布。Anthropic 2026-09 �
 ## Claude Opus 5.5
 
 Anthropic Claude Opus 系列的一个版本，2026-11 前已发布。十字路口 2026-11-08 一期播客里，嘉宾谷雨用它举例说明 Computer Use 的操作层面已基本解决。
+
+## Claw-Eval
+
+在隔离沙箱里运行的容器化 agent 评测平台；TokenPilot 论文用其 General 任务组，161 个多步服务编排和分析任务。评分以安全为乘法门槛，再按完成度和扰动下的鲁棒性加权。
 
 ## CommonsenseQA
 
@@ -136,6 +148,10 @@ OpenAI 2021 年发布的小学数学应用题数据集，约 8.5K 道题，答�
 ## Heilbronn triangle problem
 
 Heilbronn 三角形问题：在单位区域内放置 n 个点，使任意三点构成的三角形中面积最小的那个尽可能大。AlphaEvolve 和 OpenEvolve 把它用作数学优化测试题。
+
+## HLE
+
+Humanity's Last Exam，由大量领域专家编写的高难度学术问答 benchmark，覆盖数学、自然科学和人文等学科；深度搜索类论文常用其中的纯文本题子集评测。
 
 ## HotpotQA
 
@@ -229,6 +245,10 @@ Needle in a Haystack，在长篇无关文本的指定深度插入一句目标事
 
 困惑度，语言模型对一段文本的预测难度，等于平均负对数似然的指数；某个 token 的困惑度越低，说明模型越能根据前文猜到它。LLMLingua 用小模型的困惑度判断哪些 token 可以删掉。
 
+## PinchBench
+
+评测通用 agent 完成真实任务的 benchmark，持续更新；TokenPilot 论文用的冻结快照有 123 个任务、11 个类别，包括办公、研究、写作、编程、CSV 和日志分析、会议纪要等，按交付物上的检查项打分。
+
 ## Polyglot
 
 Aider 团队维护的编程 benchmark，题目涵盖 C++、Go、Java、JavaScript、Python、Rust 等多种语言，多数题要在单个文件里从零实现解法；排行榜报告 pass@2。
@@ -289,6 +309,10 @@ OpenThoughts-TBLite，由 OpenThoughts-Agent 团队发布的终端 agent benchma
 
 评测 agent 在终端环境中完成任务的 benchmark，也写作 Terminal-Bench。每个任务在容器里运行，agent 通过命令行操作，由任务附带的测试脚本判定是否完成。
 
+## Tongyi DeepResearch
+
+阿里巴巴通义实验室发布的开源深度搜索 agent 模型，常用版本为 30B 总参数、3B 激活参数的 MoE 模型（Tongyi-DeepResearch-30B-A3B）。
+
 ## WebShop
 
 Yao 等 2022 年发布的模拟网购环境，含 118 万件真实商品和 1.2 万条人写的购物指令，agent 通过搜索、点选商品和选项完成购买，按平均得分（满足的属性比例）和成功率评测。
@@ -300,3 +324,7 @@ Yao 等 2022 年发布的模拟网购环境，含 118 万件真实商品和 1.2 
 ## Zettelkasten
 
 卡片盒笔记法：每张卡片只记一个原子化的想法，卡片之间用链接相连，知识网络随新卡片加入而生长。A-MEM 借用了这一组织方式。
+
+## τ-bench
+
+Sierra 2024 年发布的工具-agent-用户交互 benchmark：agent 与模拟用户对话，通过工具调用查询和修改数据库，在零售（Retail）和航空（Airline）两个客服领域里按业务规则完成退款、改签等操作，由程序检查最终数据库状态评分。

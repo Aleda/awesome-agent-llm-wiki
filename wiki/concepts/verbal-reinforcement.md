@@ -30,7 +30,7 @@ agent 完成一次尝试后，评估器给出成败或分数，再由 LLM 根据
 
 ## 设计空间
 
-下表按"下一次尝试能看到什么"排列，前四行取自 Reflexion 的基线和消融，第五行取自 Voyager，后两行是对照。
+下表按"下一次尝试能看到什么"排列，前四行取自 Reflexion 的基线和消融，第五行取自 Voyager，后三行是对照。
 
 | 做法 | 下一次尝试能看到什么 | 结果 | 代价与疑点 |
 |---|---|---|---|
@@ -39,6 +39,7 @@ agent 完成一次尝试后，评估器给出成败或分数，再由 LLM 根据
 | 只给执行反馈 | 单元测试结果，不写反思 | HumanEval Rust 最难 50 题上 0.60，与基线相同（[Reflexion](../papers/202303-reflexion.md) Tab. 3） | 测试和编译能发现错误，修复却没有跟上（[Reflexion](../papers/202303-reflexion.md) §4.3¶6） |
 | 文字反思 | 评估器的信号加 LLM 写的反思，最多 1–3 条 | 同一设置 0.68（[Reflexion](../papers/202303-reflexion.md) Tab. 3）；ALFWorld 130/134（[Reflexion](../papers/202303-reflexion.md) §4.1¶3） | 依赖评估信号可靠；去掉自写测试后降到 0.52（[Reflexion](../papers/202303-reflexion.md) Tab. 3） |
 | 评估和建议合一的 critic | 另一个 GPT-4 判断是否完成，失败时写建议，与环境反馈、执行错误一起给下一轮（[Voyager](../papers/202305-voyager.md) §2.3¶1） | Minecraft 上去掉它，发现的物品数下降 73%（[Voyager](../papers/202305-voyager.md) §3.4¶1） | critic 会误判，如不认蜘蛛丝是打败蜘蛛的证据（[Voyager](../papers/202305-voyager.md) §4¶2） |
+| 对照：跨尝试的结构化状态 | 上一轮的答案与结论、证据与来源、未决方向（[RE-TRAC](../papers/202602-re-trac.md) §4.1） | BrowseComp300 上 o3 8 轮从 54.9 到 69.8（[RE-TRAC](../papers/202602-re-trac.md) Tab. 3） | 不需要成败信号，目的是扩大覆盖而非纠错，见[递归轨迹压缩](recursive-trajectory-compression.md) |
 | 对照：跨任务的笔记 | 之前其他任务积累的规则和教训 | 见[记忆笔记](memory-notes.md#设计空间) | 不属于本概念 |
 | 对照：对经历的周期性反思 | 对人和事的高层推断 | 见[记忆流与反思](memory-stream-reflection.md) | 不针对任务成败，不属于本概念 |
 

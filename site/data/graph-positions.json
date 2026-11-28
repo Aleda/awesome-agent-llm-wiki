@@ -19,6 +19,10 @@
     17,
     554
   ],
+  "wiki/concepts/cache-aware-context-management": [
+    88,
+    -752
+  ],
   "wiki/concepts/frequent-context-compaction": [
     -101,
     -696
@@ -34,6 +38,10 @@
   "wiki/concepts/long-context-position-bias": [
     37,
     -618
+  ],
+  "wiki/concepts/lookahead-context-routing": [
+    144,
+    -785
   ],
   "wiki/concepts/memory-consolidation": [
     830,
@@ -54,6 +62,10 @@
   "wiki/concepts/prompt-compression": [
     -248,
     -922
+  ],
+  "wiki/concepts/recursive-trajectory-compression": [
+    -129,
+    -1194
   ],
   "wiki/concepts/self-modifying-agent": [
     -129,
@@ -79,6 +91,10 @@
     -875,
     229
   ],
+  "wiki/concepts/structured-execution-state": [
+    93,
+    -586
+  ],
   "wiki/concepts/success-gated-efficiency-reward": [
     245,
     -911
@@ -95,6 +111,10 @@
     110,
     1235
   ],
+  "wiki/entities/alibaba": [
+    51,
+    -827
+  ],
   "wiki/entities/anthropic": [
     126,
     878
@@ -104,8 +124,8 @@
     -95
   ],
   "wiki/entities/google": [
-    69,
-    56
+    87,
+    -18
   ],
   "wiki/entities/jack-clark": [
     85,
@@ -121,7 +141,7 @@
   ],
   "wiki/entities/microsoft": [
     -51,
-    -883
+    -936
   ],
   "wiki/entities/mit": [
     -391,
@@ -247,6 +267,22 @@
     73,
     -232
   ],
+  "wiki/papers/202602-re-trac": [
+    -91,
+    -1039
+  ],
+  "wiki/papers/202603-agentswing": [
+    13,
+    -745
+  ],
+  "wiki/papers/202606-tokenpilot": [
+    -9,
+    -828
+  ],
+  "wiki/papers/202608-skill-state": [
+    158,
+    -245
+  ],
   "wiki/papers/202609-context-language-models": [
     -74,
     -309
@@ -278,6 +314,26 @@
   "wiki/topics/rsi": [
     0,
     1000
+  ],
+  "wiki/videos/20260510-agent-deep-research-agentswing": [
+    116,
+    -683
+  ],
+  "wiki/videos/20260724-agent-deep-research-re-trac": [
+    -165,
+    -1128
+  ],
+  "wiki/videos/20260902-agent-deep-research-skill-state": [
+    140,
+    -377
+  ],
+  "wiki/videos/20260904-agent-deep-research-tokenpilot": [
+    108,
+    -852
+  ],
+  "wiki/videos/20261116-agent-deep-research-you-dont-need-long-context": [
+    -207,
+    -375
   ],
   "wiki/videos/20261125-agent-deep-research-clm": [
     -44,

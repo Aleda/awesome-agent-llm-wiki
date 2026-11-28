@@ -5,7 +5,7 @@ summary: 压缩阈值设得远低于 context window，甚至每个动作后压�
 topics: [context]
 aliases: [frequent compaction, frequent context compaction, 频繁压缩, EoCC, End-of-Conversation Compaction, SAC, Single-Action Compaction, 单动作压缩]
 added: 2026-11-27
-status: emerging
+status: established
 relations:
   - { topic: context, rel: part-of }
   - { concept: model-managed-context, rel: alternative-to, note: 两者都不让完整历史一直留在上下文里；频繁压缩由 harness 按阈值决定何时压缩，模型自管理把时机和方式都交给模型 }
@@ -37,7 +37,9 @@ relations:
 - NVIDIA 作者认为长程和长输入任务都不需要长上下文，按阈值压缩加选择性读取就能接近或超过完整历史（[NVIDIA 论文](../papers/202611-you-dont-need-long-context.md) §6¶2）。CLM 作者同样不让完整历史一直留在上下文里，但认为按固定规则改写会丢失需要逐字保留的信息（[CLM](../papers/202609-context-language-models.md) §3¶2），所以把编辑权交给模型，见[模型自管理上下文](model-managed-context.md)。
 - 频率推到极限的代价因模型而异：EoCC 在长程任务上准确率大体持平（[NVIDIA 论文](../papers/202611-you-dont-need-long-context.md) §3¶4）；推到每个动作一次后，作者报告 Opus 4.5 持平或高于完整历史，GPT 5.6 Sol 低 2.0 和 3.3 个点（[NVIDIA 论文](../papers/202611-you-dont-need-long-context.md) §5¶2），且低于它的全部四档 EoCC（[NVIDIA 论文](../papers/202611-you-dont-need-long-context.md) Tab. 3、Tab. 5）。
 - 更早的 SWE-agent 用另一种固定规则得出方向相同的结果：它把最近 5 条之前的观察各折叠成一行，不写摘要（[SWE-agent](../papers/202405-swe-agent.md) §3¶7）；GPT-4 Turbo 在 SWE-bench Lite 上保留完整历史是 15.0%，折叠后是 18.0%（[SWE-agent](../papers/202405-swe-agent.md) Tab. 3）。作者认为折叠旧观察能留出更多交互轮次，也避免显示过时的文件内容（[SWE-agent](../papers/202405-swe-agent.md) §3¶7）。两篇都由 harness 按规则决定何时丢弃历史；SWE-agent 每一步按位置折叠、不写摘要，NVIDIA 的 EoCC 超过阈值才让模型写摘要，见[面向 agent 的计算机接口](agent-computer-interface.md#设计空间)。
-- "更省"取决于计价口径。作者按随窗口大小线性下降的估计价格算，长程任务省 2.2–8.8 倍（[NVIDIA 论文](../papers/202611-you-dont-need-long-context.md) §3¶4）；按现行标价，GPT 5.6 Sol 在 SWE-bench Verified 上压缩后更贵（[NVIDIA 论文](../papers/202611-you-dont-need-long-context.md) Tab. 3）。CLM 用 prefix-reuse FLOPs 也得出类似提醒：上下文变短不等于成本变低（[CLM](../papers/202609-context-language-models.md) §4.1¶5）。
+- 小上下文更准有了另一份证据：AgentSwing 作者固定交互轮数、改变 Discard-All 的触发比例，两个模型结束时的答案准确率都随上下文预算增大而下降（[AgentSwing](../papers/202603-agentswing.md) §2.2¶3）。但 AgentSwing 认为任何单一策略都只占效率与精度权衡上的一个点（[AgentSwing](../papers/202603-agentswing.md) Fig. 3），主张在多种策略之间按状态选，见[前瞻式上下文策略路由](lookahead-context-routing.md)。
+- 自然语言摘要能否装下所需事实，取决于任务。SKILL.state 把基线都压到同样约 1,800 字符的预算，限长摘要在 100 步的 Warehouse 库存任务上只有 0.52，按领域模式写的结构化状态是 0.94（[SKILL.state](../papers/202608-skill-state.md) Tab. 5）；NVIDIA 的单动作压缩用自然语言状态，在代码修复上接近完整历史（[NVIDIA 论文](../papers/202611-you-dont-need-long-context.md) §5¶2）。前者要同时记住 500 个货架，后者每步需要的事实少，见[结构化执行状态](structured-execution-state.md#共识与分歧)。
+- "更省"取决于计价口径。作者按随窗口大小线性下降的估计价格算，长程任务省 2.2–8.8 倍（[NVIDIA 论文](../papers/202611-you-dont-need-long-context.md) §3¶4）；按现行标价，GPT 5.6 Sol 在 SWE-bench Verified 上压缩后更贵（[NVIDIA 论文](../papers/202611-you-dont-need-long-context.md) Tab. 3）。CLM 用 prefix-reuse FLOPs 也得出类似提醒：上下文变短不等于成本变低（[CLM](../papers/202609-context-language-models.md) §4.1¶5）。TokenPilot 把这一点当作设计目标，在 harness 一侧稳定前缀、少改布局，见[缓存友好的上下文管理](cache-aware-context-management.md)。
 
 ## 开放问题
 

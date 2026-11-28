@@ -38,6 +38,10 @@ type: raw
 - [自举推理](concepts/bootstrapped-reasoning.md) — 模型为训练题自写推理过程，只留得出正确答案的来微调自己，再用新模型重新生成，循环提升推理能力
 - [自我奖励](concepts/self-rewarding.md) — 被训练的模型同时充当自己的奖励模型，用 LLM-as-a-Judge 给自己的回答打分，再用这些偏好数据训练自己
 - [自我修改的 agent](concepts/self-modifying-agent.md) — agent 改写自己的代码，包括工具、提示和工作流，用 benchmark 上的实测结果决定改动是否保留
+- [前瞻式上下文策略路由](concepts/lookahead-context-routing.md) — 上下文需要处理时并行试几种管理策略，各自前瞻几步，再按真实后果选一条继续，代替全程固定一种策略
+- [结构化执行状态](concepts/structured-execution-state.md) — 每步只给模型技能说明、按模式定义的结构化状态和最新观察，模型提补丁、运行时校验合并，不保留对话历史
+- [缓存友好的上下文管理](concepts/cache-aware-context-management.md) — 把前缀缓存命中当作上下文管理的设计目标：稳定前缀、入口处精简、少动布局，按实际花费而非 token 数评价
+- [递归轨迹压缩](concepts/recursive-trajectory-compression.md) — 每轮尝试结束后把整条轨迹压成结构化状态，作为同一任务下一轮的起点，把独立重试变成递进搜索
 
 ## 论文
 
@@ -57,6 +61,10 @@ type: raw
 - [Mem0](papers/202504-mem0.md) — 从每轮对话抽取事实，由 LLM 对相似旧记忆选择增删改，LOCOMO 上接近全文效果且延迟低得多
 - [Darwin Gödel Machine](papers/202505-darwin-godel-machine.md) — coding agent 改写自身代码、实测后存档所有可用变体，SWE-bench 子集从 20% 到 50%
 - [ACE](papers/202510-ace.md) — 把上下文当作逐条积累的 playbook，只做增量更新避免整段重写塌缩，AppWorld 和金融任务上超过提示优化基线
+- [RE-TRAC](papers/202602-re-trac.md) — 每轮搜索结束把轨迹压成结构化状态交给下一轮，多次独立尝试变成递进搜索，更准且只用约一半资源
+- [AgentSwing](papers/202603-agentswing.md) — 上下文超阈值时并行展开三种管理策略各走几步，再由模型选一条，长程网页搜索上超过所有单一策略
+- [TokenPilot](papers/202606-tokenpilot.md) — 稳定提示词前缀、入口处精简工具输出、按残余价值保守清理历史，让上下文管理不打碎前缀缓存
+- [SKILL.state](papers/202608-skill-state.md) — 每步只给模型技能说明、结构化状态和最新观察，推理用完即丢，长程任务 token 降一个量级且更准
 - [Context Language Models](papers/202609-context-language-models.md) — 把实时上下文镜像成文件，让模型用 Bash 自由编辑，长程任务上更准也更省算力
 - [You don't need long context](papers/202611-you-dont-need-long-context.md) — 频繁压缩加按需读取，把上下文压到 16K–48K，长程和长输入任务基本不掉点
 
@@ -66,6 +74,11 @@ type: raw
 
 ## 视频
 
+- [AgentSwing 讲解（Agent智能体深度研究院）](videos/20260510-agent-deep-research-agentswing.md) — B 站对 AgentSwing 的 8 分钟中文讲解，补充了与 AgentFold 的层级对比和延迟代价
+- [RE-TRAC 讲解（Agent智能体深度研究院）](videos/20260724-agent-deep-research-re-trac.md) — B 站对 RE-TRAC 的 12 分钟中文讲解，补充了与 GAM 的对照和串行多轮的延迟问题
+- [SKILL.state 讲解（Agent智能体深度研究院）](videos/20260902-agent-deep-research-skill-state.md) — B 站对 SKILL.state 的 11 分钟中文讲解，补充了"模型提议、程序校验"的分工和历史另存的建议
+- [TokenPilot 讲解（Agent智能体深度研究院）](videos/20260904-agent-deep-research-tokenpilot.md) — B 站对 TokenPilot 的 12 分钟中文讲解，强调"看花了多少钱而不是省了多少 token"
+- [You don't need long context 讲解（Agent智能体深度研究院）](videos/20261116-agent-deep-research-you-dont-need-long-context.md) — B 站对 NVIDIA 短上下文论文的 8 分钟中文讲解，补充了单动作压缩的成本算法和需要综合全文时的边界
 - [CLM 讲解（Agent智能体深度研究院）](videos/20261125-agent-deep-research-clm.md) — B 站对 CLM 论文的 13 分钟中文讲解，补充了分层组合与落地风险的看法
 
 ## 播客
@@ -74,6 +87,7 @@ type: raw
 
 ## 实体
 
+- [Alibaba](entities/alibaba.md) — 中国科技公司，本页同时收录阿里巴巴通义实验室参与的素材
 - [Anthropic](entities/anthropic.md) — 美国 AI 公司，开发 Claude 系列模型，本页同时收录 The Anthropic Institute 的素材
 - [California Institute of Technology](entities/caltech.md) — 美国加州理工学院，位于加州帕萨迪纳的私立研究型大学
 - [Google](entities/google.md) — 美国科技公司，本页同时收录 Google Research 和 Google DeepMind 参与的素材
