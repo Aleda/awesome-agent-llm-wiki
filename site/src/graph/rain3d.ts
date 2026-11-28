@@ -1,60 +1,50 @@
 /**
- * SPIKE (graph-3d v4): a rainy glass pane in front of the 3D graph, using raindrop-fx@1.0.8
- * (https://github.com/SardineFish/raindrop-fx, MIT) unmodified and with its default options.
+ * SPIKE (graph-3d v4, v5): a rainy glass pane, using raindrop-fx@1.0.8 (https://github.com/SardineFish/raindrop-fx, MIT)
+ * unmodified, as installed from npm (exact pin). Nothing is copied or patched; only its public API is used.
  *
- * Lazy chunk: main3d.ts loads this with `import('./rain3d')`, so raindrop-fx and its zogra renderer
- * stay out of the 3D chunk (budget line `rain` in scripts/check-budgets.ts).
+ * Lazy chunk: main3d.ts loads this with `import('./rain3d')` (budget line `rain` in scripts/check-budgets.ts).
  *
- * How the graph gets onto the glass: raindrop-fx refracts a `background` texture. Each refresh draws
- * the page backdrop (the same radial gradient as `.graph-app`) plus the three.js canvas into a 2D
- * canvas at CSS-pixel size and hands that canvas to `setBackground`, which re-uploads and re-blurs it.
- * The three renderer uses `preserveDrawingBuffer`, so the copy can run in the rain's own frame, after
- * the graph has gone idle, without asking three to render again.
+ * Two layer modes (v5):
+ * - `front` (default, 图谱在前): the rain canvas sits behind the three.js canvas and refracts the background only
+ *   (the Pale Blue Dot photo, or the theme gradient). The graph is drawn on top with a transparent clear colour, so it
+ *   stays sharp. The background is uploaded once and again only when it changes (resize, theme, photo, brightness).
+ * - `back` (雨在前, the v4 behaviour): the rain canvas covers the graph. Each graph frame, the background plus the
+ *   three canvas (rendered with `preserveDrawingBuffer`) is drawn into a 2D canvas and handed to `setBackground`.
  *
- * Fidelity to the official demo (https://sardinefish.github.io/raindrop-fx/):
- * - Same options: the library defaults; `?rainopt=` overrides are for tuning only.
- * - Same scale: the demo sizes its canvas in CSS pixels (`canvas.width = rect.width`, no DPR), and every
- *   size option (drops 60–100 px, droplets 10–30 px, gravity 2400 px/s²) is in canvas pixels, so the
- *   rain canvas here is CSS-pixel sized too. A DPR-2 canvas would halve every drop.
- * - Same loop: the rain is driven by the library's own `fx.start()` / `fx.stop()`. Our separate rAF loop
- *   only snapshots the graph and calls the public `fx.setBackground()`.
- * The package is used as installed from npm (`raindrop-fx@1.0.8`, exact pin); nothing is copied or patched.
- * - Same opacity: the library always paints an opaque frame, so the rain canvas fully covers the
- *   three canvas; nothing of the sharp graph leaks through around the drops.
+ * Fidelity to the official demo (https://sardinefish.github.io/raindrop-fx/): same default options, the rain canvas is
+ * CSS-pixel sized like the demo's (every size option is in canvas pixels), and the rain runs on the library's own
+ * `fx.start()` / `fx.stop()` loop. Our separate rAF loop only refreshes the background.
+ *
+ * Live tuning (v5): `fx.options`, `fx.simulator.options` and `fx.renderer.options` are one object, so writing
+ * `fx.options[k]` takes effect on the next frame for every option the library reads per frame. The blur levels and the
+ * `mist` switch are only read when the background is (re)blurred, so changing them re-runs `setBackground`; `spawnSize`
+ * sizes the collision grid, so changing it calls the public `fx.simulator.resize()`. No option needs a new instance.
  */
 import RaindropFX from 'raindrop-fx';
+import { coverFit, DOT, FX_DEFAULTS, prefs, RAIN, REBLUR, type FxValue, type Layer } from './rainopt';
+
+export * from './rainopt';
 
 type FxOptions = RaindropFX['options'];
 
-/** Extra knobs of this wrapper (not raindrop-fx options); all can be set with `?rainopt=key:value`. */
-export const RAIN = {
-  /**
-   * Max background refreshes per second (the rain itself always runs every frame). 60 = every graph frame:
-   * one refresh costs ~1.3–1.9 ms GPU-synced at 1440×900 (M5), so throttling was not needed.
-   */
-  hz: 60,
-  /**
-   * Pre-filter on the graph pixels only (the three canvas is transparent outside the scene, so the theme
-   * backdrop is untouched) before raindrop-fx blurs them. This is the one readability aid: it makes the graph
-   * behind the glass more saturated (light) or brighter (dark) and leaves every rain option at its default.
-   * Light theme: */
-  contrast: 1.2,
-  saturate: 1.6,
-  brightness: 0.8,
-  /** Dark theme: */
-  dContrast: 1,
-  dSaturate: 1.3,
-  dBrightness: 1.5,
-};
+// ------------------------------------------------------------------ the pane
 
 export interface Rain {
   readonly canvas: HTMLCanvasElement;
   readonly fx: RaindropFX;
   readonly on: boolean;
+  readonly layer: Layer;
   setOn(on: boolean): void;
-  /** The graph frame changed: refresh the background at the next allowed slot. */
+  setLayer(l: Layer): void;
+  /** The decoded photo, or null for the plain theme gradient. */
+  setPhoto(img: HTMLImageElement | null): void;
+  /** Apply one raindrop-fx option now (re-blurs or regrows the collision grid when the option needs it). */
+  setOption(k: string, v: FxValue): void;
+  /** A wrapper knob changed (photo brightness, glow, filters): repaint and refresh the background. */
+  knobsChanged(): void;
+  /** The graph frame changed: in `back` mode, refresh the background at the next allowed slot. */
   dirty(): void;
-  /** Theme changed: rebuild the backdrop gradient and refresh. */
+  /** Theme changed: rebuild the backdrop and refresh. */
   restyle(): void;
   resize(): void;
   stats(): RainStats;
@@ -70,30 +60,12 @@ export interface RainStats {
   setBgMs: number;
   drops: number;
   size: [number, number];
-  options: Partial<FxOptions>;
-}
-
-/** Parse `?rainopt=spawnSize:40/80,mist:false,hz:60` into raindrop-fx options and wrapper knobs. */
-export function parseRainOpt(q: string | null): { fx: Record<string, unknown>; knobs: Partial<typeof RAIN> } {
-  const fx: Record<string, unknown> = {};
-  const knobs: Partial<typeof RAIN> = {};
-  if (!q) return { fx, knobs };
-  for (const part of q.split(',')) {
-    const i = part.indexOf(':');
-    if (i <= 0) continue;
-    const k = part.slice(0, i).trim();
-    const raw = part.slice(i + 1).trim();
-    const val = (s: string): unknown => (s === 'true' ? true : s === 'false' ? false : Number.isFinite(+s) ? +s : s);
-    const v = raw.includes('/') ? raw.split('/').map(val) : val(raw);
-    if (k in RAIN) {
-      if (typeof v === 'number') (knobs as Record<string, number>)[k] = v;
-    } else fx[k] = v;
-  }
-  return { fx, knobs };
+  layer: Layer;
+  options: Record<string, FxValue>;
 }
 
 /** The `.graph-app` backdrop: `radial-gradient(ellipse at 50% 45%, bg 0%, bg 45%, deep 100%)`, farthest-corner. */
-function paintBackdrop(ctx: CanvasRenderingContext2D, w: number, h: number, bg: string, deep: string): void {
+function paintGradient(ctx: CanvasRenderingContext2D, w: number, h: number, bg: string, deep: string): void {
   const cx = 0.5 * w;
   const cy = 0.45 * h;
   // Ellipse farthest-corner = farthest-side radii scaled by √2 (CSS Images 3, §3.1.2).
@@ -110,21 +82,59 @@ function paintBackdrop(ctx: CanvasRenderingContext2D, w: number, h: number, bg: 
   ctx.restore();
 }
 
+/** The photo, cover-fit on the Earth dot, at `RAIN.photoB` brightness, plus a small glow on the dot. */
+function paintPhoto(ctx: CanvasRenderingContext2D, img: HTMLImageElement, w: number, h: number): void {
+  const [dx, dy, dw, dh] = coverFit(img.naturalWidth, img.naturalHeight, w, h);
+  ctx.filter = RAIN.photoB !== 1 ? `brightness(${RAIN.photoB})` : 'none';
+  ctx.drawImage(img, dx, dy, dw, dh);
+  ctx.filter = 'none';
+  const a = Math.min(1, Math.max(0, RAIN.glow)) * Math.min(1.4, Math.max(0.4, RAIN.photoB));
+  const r = Math.max(1, RAIN.glowR);
+  if (a <= 0) return;
+  const x = dx + DOT[0] * dw;
+  const y = dy + DOT[1] * dh;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(236, 244, 255, ${a})`);
+  g.addColorStop(0.3, `rgba(206, 224, 255, ${0.55 * a})`);
+  g.addColorStop(1, 'rgba(190, 210, 255, 0)');
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = g;
+  ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+  ctx.globalCompositeOperation = 'source-over';
+}
 export async function createRain(o: {
   /** The three.js canvas (rendered with preserveDrawingBuffer). */
   source: HTMLCanvasElement;
-  /** Element whose `--g-bg` / `--g-bg-deep` give the backdrop colours. */
+  /** Element whose `--g-bg` / `--g-bg-deep` give the plain backdrop colours. */
   styleRoot: Element;
-  /** raindrop-fx option overrides (normally empty: library defaults). */
-  options?: Record<string, unknown>;
-  knobs?: Partial<typeof RAIN>;
   on: boolean;
+  layer: Layer;
+  photo: HTMLImageElement | null;
+  /** True when the graph is drawn as a dark scene (dark theme or the photo): picks the `back` mode filter set. */
+  dark: () => boolean;
 }): Promise<Rain> {
-  Object.assign(RAIN, o.knobs);
   const canvas = document.createElement('canvas');
   canvas.className = 'g3-rain';
   canvas.setAttribute('aria-hidden', 'true');
   o.source.after(canvas);
+  // The sharp Earth point, above the rain canvas and below the three canvas in front mode (see GraphApp.astro).
+  const earth = document.createElement('span');
+  earth.className = 'g3-earth';
+  earth.setAttribute('aria-hidden', 'true');
+  canvas.after(earth);
+  let layer = o.layer;
+  let photo = o.photo;
+  const syncEarth = (): void => {
+    earth.hidden = !photo || !on || RAIN.dot <= 0;
+    earth.style.opacity = String(Math.min(1, RAIN.dot) * Math.min(1, Math.max(0.3, RAIN.photoB)));
+  };
+  const syncLayer = (): void => {
+    for (const e of [canvas, earth]) {
+      if (layer === 'front') e.dataset.behind = '';
+      else delete e.dataset.behind;
+    }
+  };
+  syncLayer();
   const size = (): [number, number] => {
     const r = canvas.getBoundingClientRect();
     return [Math.max(1, Math.round(r.width)), Math.max(1, Math.round(r.height))];
@@ -135,19 +145,19 @@ export async function createRain(o: {
 
   const back = document.createElement('canvas');
   const bctx = back.getContext('2d', { alpha: false })!;
-  const grad = document.createElement('canvas');
-  const gctx = grad.getContext('2d', { alpha: false })!;
-  const paintGrad = (): void => {
-    grad.width = w;
-    grad.height = h;
+  const backdrop = document.createElement('canvas');
+  const gctx = backdrop.getContext('2d', { alpha: false })!;
+  const paintBackdrop = (): void => {
+    backdrop.width = w;
+    backdrop.height = h;
+    if (photo) return paintPhoto(gctx, photo, w, h);
     const cs = getComputedStyle(o.styleRoot);
     const bg = cs.getPropertyValue('--g-bg').trim() || '#f6f7fb';
     const deep = cs.getPropertyValue('--g-bg-deep').trim() || bg;
-    paintBackdrop(gctx, w, h, bg, deep);
+    paintGradient(gctx, w, h, bg, deep);
   };
   const filter = (): string => {
-    const dark = document.documentElement.dataset.theme === 'dark';
-    const [c, sa, b] = dark ? [RAIN.dContrast, RAIN.dSaturate, RAIN.dBrightness] : [RAIN.contrast, RAIN.saturate, RAIN.brightness];
+    const [c, sa, b] = o.dark() ? [RAIN.dContrast, RAIN.dSaturate, RAIN.dBrightness] : [RAIN.contrast, RAIN.saturate, RAIN.brightness];
     const f: string[] = [];
     if (c !== 1) f.push(`contrast(${c})`);
     if (sa !== 1) f.push(`saturate(${sa})`);
@@ -160,14 +170,18 @@ export async function createRain(o: {
       back.height = h;
     }
     bctx.filter = 'none';
-    bctx.drawImage(grad, 0, 0);
-    bctx.filter = filter();
-    bctx.drawImage(o.source, 0, 0, w, h);
+    bctx.drawImage(backdrop, 0, 0);
+    if (layer === 'back') {
+      bctx.filter = filter();
+      bctx.drawImage(o.source, 0, 0, w, h);
+      bctx.filter = 'none';
+    }
   };
-  paintGrad();
+  paintBackdrop();
   copy();
 
-  const fx = new RaindropFX({ canvas, background: back as never, ...(o.options as Partial<FxOptions>) });
+  const fx = new RaindropFX({ canvas, background: back as never, ...(prefs.fx as Partial<FxOptions>) });
+  const opts = fx.options as unknown as Record<string, FxValue>;
   const gl = (fx.renderer as unknown as { renderer: { gl: WebGL2RenderingContext } }).renderer.gl;
 
   let on = false;
@@ -198,17 +212,25 @@ export async function createRain(o: {
     }
     frames++;
   };
-
+  /** Repaint the backdrop and upload it now (front mode has no per-frame refresh to pick it up). */
+  const repaint = (): void => {
+    paintBackdrop();
+    refresh();
+  };
   const rain: Rain = {
     canvas,
     fx,
     get on() {
       return on;
     },
+    get layer() {
+      return layer;
+    },
     setOn(v) {
       if (v === on) return;
       on = v;
       canvas.hidden = !on;
+      syncEarth();
       if (on) {
         copy();
         // The library's own loop (loads its assets + this background, then rAF forever). If it was switched off
@@ -222,18 +244,38 @@ export async function createRain(o: {
         cancelAnimationFrame(raf);
       }
     },
+    setLayer(l) {
+      if (l === layer) return;
+      layer = l;
+      syncLayer();
+      refresh();
+    },
+    setPhoto(img) {
+      photo = img;
+      syncEarth();
+      repaint();
+    },
+    setOption(k, v) {
+      if (!(k in FX_DEFAULTS)) return;
+      opts[k] = Array.isArray(v) ? [...v] : v;
+      if (k === 'spawnSize') fx.simulator.resize(); // grid cell = 0.3 × max size; a smaller max needs more cells
+      if (REBLUR.has(k)) refresh();
+    },
+    knobsChanged() {
+      syncEarth();
+      repaint();
+    },
     dirty() {
-      isDirty = true;
+      if (layer === 'back') isDirty = true;
     },
     restyle() {
-      paintGrad();
-      isDirty = true;
+      repaint();
     },
     resize() {
       const [nw, nh] = size();
       if (nw === w && nh === h) return;
       [w, h] = [nw, nh];
-      paintGrad();
+      paintBackdrop();
       copy();
       fx.resize(w, h);
       isDirty = true;
@@ -245,7 +287,8 @@ export async function createRain(o: {
       setBgMs: refreshes ? setSum / refreshes : 0,
       drops: fx.simulator.raindrops.length,
       size: [w, h],
-      options: o.options ?? {},
+      layer,
+      options: { ...prefs.fx },
     }),
     bench(n) {
       const px = new Uint8Array(4);
@@ -264,6 +307,8 @@ export async function createRain(o: {
       return { copyMs: c / n, setBgMs: s / n, syncedMs: (performance.now() - t0) / n };
     },
   };
+  canvas.hidden = true;
+  earth.hidden = true;
   rain.setOn(o.on);
   return rain;
 }

@@ -424,6 +424,8 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   const css = (name: string, from: Element = document.documentElement): string =>
     getComputedStyle(from).getPropertyValue(name).trim() || '#64748b';
   const isDark = (): boolean => document.documentElement.dataset.theme === 'dark';
+  /** v5: the photo backdrop is dark in both themes, so with it on the graph is painted as a dark scene. */
+  const sceneDark = (): boolean => isDark() || root.dataset.photo !== undefined;
   /** Light-theme tokens. Dark mode: the site's dark tokens are pastel text colours that read as washed-out white on a lit sphere, so spheres use a mid tone. */
   const LIGHT_TOKEN: Record<string, string> = {
     topic: '#3730a3', concept: '#0f766e', paper: '#1d4ed8', blog: '#b45309', video: '#be123c', podcast: '#6d28d9', entity: '#475569',
@@ -433,18 +435,20 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   const accent = new Color();
   const neutral = new Color();
   let linkOpacity = 0.2;
+  // Scene colours are read from the canvas host: with the photo on, GraphApp.astro gives it the dark tokens.
   const paintColors = (): void => {
-    const dark = isDark();
+    const dark = sceneDark();
     for (const t of Object.keys(LIGHT_TOKEN)) {
-      const c = new Color(css(`--c-${t}`));
+      const c = new Color(css(`--c-${t}`, host));
       if (dark) c.lerp(new Color(LIGHT_TOKEN[t]), t === 'topic' ? 0.5 : 0.55);
       else if (t === 'topic') c.lerp(new Color('#6366f1'), 0.35);
       typeColor.set(t, c);
     }
-    bg.set(css('--g-bg'));
+    bg.set(css('--g-bg', host));
     accent.set(dark ? '#a5b4fc' : '#4f46e5');
     neutral.set(dark ? '#cbd5e1' : '#334155');
-    linkOpacity = dark ? 0.2 : 0.26;
+    // v5: on the photo (blue-grey, brighter toward the bottom) the dark-theme 0.2 links read too faint.
+    linkOpacity = root.dataset.photo !== undefined ? 0.34 : dark ? 0.2 : 0.26;
   };
   const nodeColor = (n: N3): Color => typeColor.get(n.t) ?? typeColor.get('entity')!;
   paintColors();
@@ -675,7 +679,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   let vReal = vClock;
   /** Dark mode: pulses add light (they read as glowing on the dark background); light mode: normal blending. */
   const pulseBlending = (): void => {
-    const b = isDark() ? AdditiveBlending : NormalBlending;
+    const b = sceneDark() ? AdditiveBlending : NormalBlending;
     for (const m of [pulseMat, headMat, trailMat]) {
       m.blending = b;
       m.needsUpdate = true;
@@ -910,7 +914,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     const dc = camera.position.distanceTo(ctrl.target);
     fog.color.copy(bg);
     fog.near = Math.max(1, dc - graphR * 0.4);
-    fog.far = dc + graphR * (isDark() ? 2.2 : 2.6);
+    fog.far = dc + graphR * (sceneDark() ? 2.2 : 2.6);
   };
 
   // ------------------------------------------------------------ tooltip
@@ -1605,9 +1609,11 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   if (reduced()) scheduleIdle();
   else introStart = performance.now();
 
-  // ------------------------------------------------------- rain pane (v4)
+  // ------------------------------------------- rain pane (v4) + layer mode, photo, tuning panel (v5)
   // Continuous by the user's choice: no idle stop. Default on, off under prefers-reduced-motion; `?rain=0|1` overrides.
+  // `data-layer` (front|back) and `data-photo` are set before first paint by the inline script in GraphApp.astro.
   const rainBtn = root.querySelector<HTMLButtonElement>('#graph-rain-btn');
+  const tuneBtn = root.querySelector<HTMLButtonElement>('#graph-tune-btn');
   const qs = new URLSearchParams(location.search);
   const rainQ = qs.get('rain');
   const rainWanted = rainQ === '0' ? false : rainQ === '1' ? true : !reduced();
@@ -1617,17 +1623,47 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     rainBtn.textContent = on ? '雨：开' : '雨：关';
     rainBtn.setAttribute('aria-pressed', String(on));
   };
+  type RainMod = typeof import('./rain3d');
+  type Layer = import('./rain3d').Layer;
+  let mod: RainMod | null = null;
+  let modLoading: Promise<RainMod> | null = null;
+  const syncPhotoB = (): void => {
+    if (mod) root.style.setProperty('--g-photo-b', String(mod.RAIN.photoB));
+  };
+  const loadMod = (): Promise<RainMod> =>
+    (modLoading ??= import('./rain3d').then((m) => {
+      m.loadPrefs(qs.get('rainopt'));
+      mod = m;
+      rainKnobs = m.RAIN;
+      syncPhotoB();
+      return m;
+    }));
+  const layerOf = (): Layer => (root.dataset.layer === 'back' ? 'back' : 'front');
+  const photoOn = (): boolean => root.dataset.photo !== undefined;
+  let photoLoading: Promise<HTMLImageElement | null> | null = null;
+  const loadPhoto = (): Promise<HTMLImageElement | null> =>
+    (photoLoading ??= new Promise((resolve) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = root.dataset.photoSrc ?? '';
+    }));
   let rainLoading: Promise<void> | null = null;
   const loadRain = (on: boolean): Promise<void> =>
-    (rainLoading ??= import('./rain3d').then(async (m) => {
-      const { fx, knobs } = m.parseRainOpt(qs.get('rainopt'));
-      rainKnobs = m.RAIN;
-      rain = await m.createRain({ source: renderer.domElement, styleRoot: root, options: fx, knobs, on });
-      syncRainBtn(rain.on);
-    }).catch((e: unknown) => {
-      console.warn('rain pane unavailable', e);
-      if (rainBtn) rainBtn.hidden = true;
-    }));
+    (rainLoading ??= loadMod()
+      .then(async (m) => {
+        const photo = photoOn() ? await loadPhoto() : null;
+        const r = await m.createRain({ source: renderer.domElement, styleRoot: root, on, layer: layerOf(), photo, dark: sceneDark });
+        rain = r;
+        if (r.layer !== layerOf()) r.setLayer(layerOf()); // switched while loading
+        if ((photo !== null) !== photoOn()) r.setPhoto(photoOn() ? await loadPhoto() : null);
+        syncRainBtn(r.on);
+      })
+      .catch((e: unknown) => {
+        console.warn('rain pane unavailable', e);
+        if (rainBtn) rainBtn.hidden = true;
+      }));
   rainBtn?.addEventListener('click', () => {
     const next = !(rain?.on ?? false);
     syncRainBtn(next);
@@ -1636,6 +1672,47 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   });
   if (rainWanted) void loadRain(true);
   else syncRainBtn(false);
+
+  /** 层次: `front` = graph in front of the rain (default), `back` = rain in front (v4). Saved in the URL and localStorage. */
+  const setLayer = (l: Layer): void => {
+    root.dataset.layer = l;
+    mod?.writeStore('g3.layer', l);
+    mod?.setUrlParam('layer', l);
+    rain?.setLayer(l);
+    wake();
+  };
+  /** 背景: the Pale Blue Dot photo (星空) or the theme gradient (纯色). */
+  const setPhoto = async (on: boolean): Promise<void> => {
+    if (on) root.dataset.photo = '';
+    else delete root.dataset.photo;
+    mod?.writeStore('g3.bg', on ? 'photo' : 'plain');
+    mod?.setUrlParam('bg', on ? 'photo' : 'plain');
+    onTheme(); // scene colours: dark scene with the photo in either theme
+    wake();
+    const img = on ? await loadPhoto() : null;
+    if (photoOn() === on) rain?.setPhoto(img);
+  };
+  let tuner: import('./tune3d').Tuner | null = null;
+  tuneBtn?.addEventListener('click', () => {
+    void Promise.all([loadMod(), import('./tune3d')]).then(([m, t]) => {
+      tuner ??= t.createTuner({
+        root,
+        button: tuneBtn,
+        mod: m,
+        rain: () => rain,
+        layer: layerOf,
+        setLayer,
+        photo: photoOn,
+        setPhoto: (on) => void setPhoto(on),
+        sceneDark,
+        knobsChanged: () => {
+          syncPhotoB();
+          rain?.knobsChanged();
+        },
+      });
+      tuner.toggle();
+    });
+  });
 
   // Debug hook for the spike's measurements (Playwright reads it).
   const project = (n: N3): [number, number, number] => {
@@ -1653,6 +1730,8 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     knobs: RIPPLE,
     rain: () => rain,
     rainKnobs: () => rainKnobs,
+    layer: () => layerOf(),
+    tuner: () => tuner,
     rippling: () => rippling(),
     waves: () => ({ pulses: waves.pulses.length, glows: waves.glows.length, until: waves.until, now: nowSec(), ripples: rippleCount }),
     /** Node ids by degree, highest first (perf scripts ripple the hubs). */

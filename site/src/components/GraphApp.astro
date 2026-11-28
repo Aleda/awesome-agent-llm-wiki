@@ -18,9 +18,32 @@ import { REL_LABEL, TYPE_LABEL } from '../lib/labels';
 const catalog = toRoute('wiki/index');
 /** The 4 source (素材) checkboxes, in the brief's order (论文 Blog 视频 播客). */
 const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
+/** SPIKE v5: NASA/JPL-Caltech PIA23645 "Pale Blue Dot Revisited" (2020, public domain), resized to 2560 px. */
+const photoSrc = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/bg/pale-blue-dot.jpg`;
 ---
 
-<div id="graph-app" class="graph-app" data-level="0" data-focus="">
+<div id="graph-app" class="graph-app" data-level="0" data-focus="" data-layer="front" data-photo-src={photoSrc} style={`--g-photo: url("${photoSrc}")`}>
+  <script is:inline>
+    // SPIKE v5: layer mode (?layer=front|back) and background (?bg=photo|plain) before first paint; URL, then
+    // localStorage, then the defaults (graph in front, photo on). Photo brightness comes from the saved ?rainopt.
+    (function () {
+      var app = document.currentScript.parentElement;
+      var q = new URLSearchParams(location.search);
+      var get = function (k) {
+        try {
+          return localStorage.getItem(k);
+        } catch (e) {
+          return null;
+        }
+      };
+      var layer = q.get('layer') || get('g3.layer');
+      app.dataset.layer = layer === 'back' ? 'back' : 'front';
+      var bg = q.get('bg') || get('g3.bg');
+      if (bg !== 'plain') app.dataset.photo = '';
+      var m = /(?:^|,)photoB:([0-9.]+)/.exec((q.get('rainopt') || '') + ',' + (get('g3.rainopt') || ''));
+      if (m) app.style.setProperty('--g-photo-b', m[1]);
+    })();
+  </script>
   <div class="graph-canvas" aria-label="三维知识图谱：Agent 居中，主题环绕。拖动空白处任意方向旋转，拖动节点牵动邻居，滚轮或双指缩放，右键拖动平移。" role="img"></div>
 
   <header class="graph-bar">
@@ -103,6 +126,10 @@ const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
         </div>
       </div>
       <button id="graph-rain-btn" class="graph-btn" type="button" aria-pressed="true" hidden>雨：开</button>
+      <button id="graph-tune-btn" class="graph-btn graph-btn--tune" type="button" aria-expanded="false" aria-controls="graph-tune" aria-label="调参">
+        <svg class="graph-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg>
+        <span class="graph-btn__text">调参</span>
+      </button>
       <a class="graph-btn" href={catalog}>目录</a>
       <button id="graph-theme-btn" class="graph-btn graph-btn--icon" type="button" aria-label="切换深色模式" aria-pressed="false">
         <svg class="graph-icon graph-icon--moon" viewBox="0 0 24 24" aria-hidden="true">
@@ -132,7 +159,10 @@ const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
     </section>
   </aside>
 
-  <p class="graph-hint" aria-hidden="true">拖动旋转 · 拖节点牵动邻居 · 滚轮缩放 · 右键平移 · 点击节点飞入</p>
+  <p class="graph-hint">
+    <span class="graph-hint__help" aria-hidden="true">拖动旋转 · 拖节点牵动邻居 · 滚轮缩放 · 右键平移 · 点击节点飞入</span>
+    <span class="graph-credit">背景：<a href="https://photojournal.jpl.nasa.gov/catalog/PIA23645" target="_blank" rel="noopener">NASA/JPL-Caltech · Pale Blue Dot Revisited</a></span>
+  </p>
 </div>
 
 <script>
@@ -521,7 +551,7 @@ const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
     opacity: 0;
   }
   @media (hover: none) {
-    .graph-hint {
+    .graph-hint__help {
       display: none;
     }
   }
@@ -951,6 +981,339 @@ const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
   @media (prefers-reduced-motion: reduce) {
     .g3-label {
       transition: none;
+    }
+  }
+  /* ---- SPIKE v5: Pale Blue Dot backdrop (NASA/JPL-Caltech PIA23645). Anchored on the Earth dot (59.45 %, 51.95 % of
+     the image), so cover-fit puts the dot at that fraction of every viewport. The rain draws the same crop. */
+  .graph-app[data-photo] {
+    background: #0e1a27;
+  }
+  .graph-app[data-photo]::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--g-photo) 59.45% 51.95% / cover no-repeat;
+    filter: brightness(var(--g-photo-b, 1));
+    pointer-events: none;
+  }
+  /* 图谱在前: the rain canvas goes under the three canvas inside the .graph-canvas stacking context. */
+  .g3-rain[data-behind] {
+    z-index: -1;
+  }
+  /* The Earth point: placed where cover-fit puts the photo's dot (same fraction of the viewport as the anchor). In front
+     mode it shares the rain canvas's z-index -1 and comes after it, so it sits on the glass, under the spheres. */
+  .g3-earth {
+    position: absolute;
+    left: 59.45%;
+    top: 51.95%;
+    width: 3px;
+    height: 3px;
+    margin: -1.5px 0 0 -1.5px;
+    border-radius: 50%;
+    background: #eef4ff;
+    box-shadow: 0 0 2px 1px rgba(214, 228, 255, 0.85), 0 0 9px 3px rgba(170, 196, 255, 0.35);
+    pointer-events: none;
+  }
+  .g3-earth[data-behind] {
+    z-index: -1;
+  }
+  .g3-earth[hidden] {
+    display: none;
+  }
+  /* The photo is dark in both themes, so the scene (spheres, labels, tooltip, hint) always uses the dark tokens.
+     The top bar, filters, side panel and 调参 panel keep the user's theme: their glass is opaque enough on the photo. */
+  .graph-app[data-photo] :is(.graph-canvas, .g3-tip, .graph-hint, .graph-status) {
+    --c-topic: #a5b4fc;
+    --c-concept: #5eead4;
+    --c-paper: #93c5fd;
+    --c-blog: #fcd34d;
+    --c-video: #fda4af;
+    --c-podcast: #c4b5fd;
+    --c-entity: #cbd5e1;
+    --c-ink: #eef2f8;
+    --c-muted: rgba(226, 232, 240, 0.74);
+    --card-bg: #1e2230;
+    --card-border: rgba(226, 232, 240, 0.14);
+    --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 16px rgba(0, 0, 0, 0.35);
+    --g-bg: #172031;
+    --g-bg-deep: #0e1a27;
+  }
+  .graph-app[data-photo] .g3-label {
+    background: color-mix(in srgb, var(--g-bg) 58%, transparent);
+  }
+  /* The bottom of the photo is its brightest part (#979db8), so the hint and credit get a dark pill there. */
+  .graph-app[data-photo] .graph-hint {
+    padding: 3px 9px 4px;
+    border-radius: 8px;
+    background: rgba(9, 14, 24, 0.5);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    color: rgba(236, 241, 248, 0.82);
+  }
+  @media (max-width: 639.98px) {
+    .graph-bar__search {
+      min-width: 64px;
+    }
+    .graph-bar__actions {
+      padding: 0 2px;
+      gap: 0;
+    }
+    .graph-bar__actions .graph-btn:not(.graph-btn--icon) {
+      padding: 0 5px;
+    }
+    .graph-hint {
+      left: 12px;
+      font-size: 11px;
+    }
+  }
+  .graph-credit a {
+    color: inherit;
+    pointer-events: auto;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+    text-underline-offset: 2px;
+  }
+  .graph-credit a:hover {
+    color: var(--c-ink);
+  }
+  .graph-app:not([data-photo]) .graph-credit {
+    display: none;
+  }
+  @media (hover: hover) {
+    .graph-credit::before {
+      content: ' · ';
+    }
+  }
+  .graph-app:has(.graph-panel[data-open]) .graph-credit a {
+    pointer-events: none;
+  }
+  .graph-btn--tune .graph-icon {
+    display: none;
+  }
+  @media (max-width: 639.98px) {
+    .graph-bar__actions .graph-btn.graph-btn--tune {
+      width: 32px;
+      padding: 0;
+    }
+    .graph-btn--tune .graph-icon {
+      display: block;
+    }
+    .graph-btn--tune .graph-btn__text {
+      display: none;
+    }
+  }
+  /* ---- SPIKE v5: 调参 panel (DOM, above everything; user's theme) */
+  .g3-tune {
+    position: absolute;
+    top: calc(max(12px, env(safe-area-inset-top)) + 50px);
+    right: 16px;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    width: 340px;
+    max-height: calc(100% - 84px);
+    border-radius: 14px;
+    border: 1px solid var(--g-glass-border);
+    background: var(--g-panel);
+    box-shadow: var(--card-shadow), 0 12px 40px rgba(0, 0, 0, 0.28);
+    -webkit-backdrop-filter: blur(16px) saturate(1.3);
+    backdrop-filter: blur(16px) saturate(1.3);
+    color: var(--c-ink);
+    font: 13px/1.4 var(--g-font);
+  }
+  .g3-tune[hidden] {
+    display: none;
+  }
+  .g3-tune__top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 10px 8px 16px;
+    border-bottom: 1px solid var(--g-glass-border);
+  }
+  .g3-tune__title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .g3-tune__close {
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--c-ink);
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .g3-tune__close:hover {
+    background: var(--g-btn-hover);
+  }
+  .g3-tune__body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 4px 16px 8px;
+  }
+  .g3-tune__group {
+    margin: 0;
+    padding: 6px 0 8px;
+    border: 0;
+    border-bottom: 1px solid var(--g-glass-border);
+  }
+  .g3-tune__group[hidden] {
+    display: none;
+  }
+  .g3-tune__legend {
+    padding: 4px 0;
+    font-size: 13px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  fieldset > .g3-tune__legend {
+    cursor: default;
+  }
+  .g3-tune__row {
+    padding: 6px 0 4px;
+  }
+  .g3-tune__head {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .g3-tune__label {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 500;
+  }
+  .g3-tune__key {
+    margin-left: 6px;
+    font: 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--c-muted);
+  }
+  .g3-tune__val {
+    font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  .g3-tune__def {
+    font-size: 11px;
+    color: var(--c-muted);
+  }
+  .g3-tune__row.is-changed .g3-tune__val {
+    color: var(--g-accent);
+  }
+  .g3-tune__note {
+    margin: 2px 0 4px;
+    font-size: 11.5px;
+    color: var(--c-muted);
+  }
+  .g3-tune__slider {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .g3-tune__part {
+    width: 2.4em;
+    flex: none;
+    font-size: 11px;
+    color: var(--c-muted);
+  }
+  .g3-tune__slider input {
+    flex: 1;
+    min-width: 0;
+    height: 22px;
+    margin: 0;
+    accent-color: var(--g-accent);
+  }
+  .g3-tune__check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .g3-tune__select {
+    margin-top: 4px;
+    font: inherit;
+    color: inherit;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 6px;
+    padding: 2px 6px;
+  }
+  .g3-tune__seg {
+    display: flex;
+    gap: 4px;
+    margin-top: 5px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--g-btn-hover);
+  }
+  .g3-tune__segbtn {
+    flex: 1;
+    height: 28px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--c-ink);
+    font: 500 13px/1 var(--g-font);
+    cursor: pointer;
+  }
+  .g3-tune__segbtn[aria-checked='true'] {
+    background: var(--card-bg);
+    box-shadow: var(--card-shadow);
+    font-weight: 650;
+  }
+  .g3-tune__foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 16px 12px;
+    border-top: 1px solid var(--g-glass-border);
+  }
+  .g3-tune__btn {
+    border: 1px solid var(--card-border);
+  }
+  .g3-tune__btn--primary {
+    background: var(--g-accent);
+    border-color: transparent;
+    color: #fff;
+  }
+  .g3-tune__btn--primary:hover {
+    background: color-mix(in srgb, var(--g-accent) 85%, #000);
+  }
+  .g3-tune__url {
+    flex: 1 1 100%;
+    min-width: 0;
+    font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: inherit;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 6px;
+    padding: 4px 6px;
+  }
+  .g3-tune__url[hidden] {
+    display: none;
+  }
+  .g3-tune__msg {
+    flex: 1 1 100%;
+    margin: 0;
+    min-height: 1em;
+    font-size: 11.5px;
+    color: var(--c-muted);
+  }
+  .g3-tune :focus-visible {
+    outline: 2px solid var(--g-accent);
+    outline-offset: 1px;
+  }
+  @media (max-width: 639.98px) {
+    .g3-tune {
+      left: 8px;
+      right: 8px;
+      width: auto;
+      max-height: calc(100% - 72px);
     }
   }
 </style>
