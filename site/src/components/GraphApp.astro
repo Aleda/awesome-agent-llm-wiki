@@ -21,7 +21,7 @@ const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
 ---
 
 <div id="graph-app" class="graph-app" data-level="0" data-focus="">
-  <div class="graph-canvas" aria-label="三维知识图谱：Agent 居中，主题环绕。拖动旋转，滚轮或双指缩放，右键拖动平移。" role="img"></div>
+  <div class="graph-canvas" aria-label="三维知识图谱：Agent 居中，主题环绕。拖动空白处任意方向旋转，拖动节点牵动邻居，滚轮或双指缩放，右键拖动平移。" role="img"></div>
 
   <header class="graph-bar">
     <a class="graph-brand" href={toRoute('index')}>
@@ -131,7 +131,7 @@ const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
     </section>
   </aside>
 
-  <p class="graph-hint" aria-hidden="true">拖动旋转 · 滚轮缩放 · 右键平移 · 点击节点飞入</p>
+  <p class="graph-hint" aria-hidden="true">拖动旋转 · 拖节点牵动邻居 · 滚轮缩放 · 右键平移 · 点击节点飞入</p>
 </div>
 
 <script>
@@ -871,6 +871,60 @@ const FILTER_TYPES = ['paper', 'blog', 'video', 'podcast'] as const;
     .g3-label__sub {
       font-size: 10px;
     }
+  }
+  /* ---- SPIKE v2: hover tooltip (title + type + summary) */
+  .g3-tip {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-width: 300px;
+    padding: 9px 12px 10px;
+    border-radius: 12px;
+    border: 1px solid var(--card-border);
+    background: color-mix(in srgb, var(--card-bg) 88%, transparent);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    box-shadow: var(--card-shadow);
+    color: var(--c-ink);
+    font-family: var(--g-font);
+    pointer-events: none;
+    will-change: transform;
+  }
+  .g3-tip[hidden] {
+    display: none;
+  }
+  .g3-tip__type {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--c-muted);
+  }
+  .g3-tip__type[data-type='topic'] { color: var(--c-topic); }
+  .g3-tip__type[data-type='concept'] { color: var(--c-concept); }
+  .g3-tip__type[data-type='paper'] { color: var(--c-paper); }
+  .g3-tip__type[data-type='blog'] { color: var(--c-blog); }
+  .g3-tip__type[data-type='video'] { color: var(--c-video); }
+  .g3-tip__type[data-type='podcast'] { color: var(--c-podcast); }
+  .g3-tip__title {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+  .g3-tip__meta {
+    font-size: 11.5px;
+    color: var(--c-muted);
+  }
+  .g3-tip__summary {
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: color-mix(in srgb, var(--c-ink) 82%, transparent);
+  }
+  .g3-tip [hidden] {
+    display: none;
   }
   @media (prefers-reduced-motion: reduce) {
     .g3-label {

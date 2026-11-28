@@ -45,9 +45,15 @@ export type GraphData3 = Omit<GraphData, 'nodes'> & { nodes: GNode3[] };
 const SEED = 42;
 /** Phase 1: the usual d3 cool-down from alpha 1. */
 const SETTLE_TICKS = 300;
-/** Phase 2: hold alpha at the browser's drag temperature until the layout is at rest under exactly the browser's forces. */
-const HOLD_ALPHA = 0.3;
-const HOLD_TICKS = 300;
+/**
+ * Phase 2: keep the simulation hot until the layout is at rest under exactly the browser's forces (the rest state
+ * does not depend on alpha, only how fast it is reached; weakly linked chains need ~2,000 ticks at the browser's
+ * drag heat of 0.3, ~600 at 1). Then a short pass at the drag heat itself.
+ */
+const HOLD_ALPHA = 1;
+const HOLD_TICKS = 700;
+const DRAG_ALPHA = 0.3;
+const DRAG_TICKS = 200;
 /** Neighbours of new nodes / moved topics: a short gentle pass. */
 const LOW_ALPHA = 0.1;
 const LOW_ALPHA_TICKS = 120;
@@ -215,6 +221,7 @@ export function layout3d(g: GraphData, prev: Record<PageId, Pos3>): Record<PageI
     if (isNew.size > 0) {
       sim.alpha(1).tick(SETTLE_TICKS);
       sim.alpha(HOLD_ALPHA).alphaTarget(HOLD_ALPHA).tick(HOLD_TICKS);
+      sim.alpha(DRAG_ALPHA).alphaTarget(DRAG_ALPHA).tick(DRAG_TICKS);
     }
     const changed = new Set<LNode>([...isNew, ...moved]);
     const released = pinned.filter((n) => nbrs.get(n)!.some((m) => changed.has(m)));

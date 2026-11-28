@@ -24,7 +24,7 @@
  *   on hidden tabs.
  */
 import ForceGraph3D from '3d-force-graph';
-import { forceLink, forceManyBody } from 'd3-force-3d';
+import { forceManyBody } from 'd3-force-3d';
 import {
   AmbientLight,
   BufferAttribute,
@@ -33,6 +33,7 @@ import {
   Color,
   DirectionalLight,
   DynamicDrawUsage,
+  Fog,
   IcosahedronGeometry,
   InstancedMesh,
   LineBasicMaterial,
@@ -90,6 +91,11 @@ const DRIFT_RAD_PER_MS = 0.00011;
 /** Drag physics: heat while a node is held, and how long it cools after release. */
 const DRAG_HEAT = 0.3;
 const COOL_MS = 2500;
+/** Spring constant (× heat) pulling every node back toward its build-time position while the engine runs. */
+const ANCHOR = 0.06;
+/** Drag simulates the dragged node's neighbourhood only: this many link hops, at most this many nodes. */
+const ACTIVE_HOPS = 3;
+const ACTIVE_MAX = 400;
 /** Hovering keeps the loop running this long so the directional dots visibly flow. */
 const HOVER_FLOW_MS = 2500;
 
@@ -97,13 +103,60 @@ const HOVER_FLOW_MS = 2500;
 function radius3(n: GNode, deg: number): number {
   if (n.root) return 34;
   if (n.t === 'topic') return 20 + Math.min(8, Math.sqrt(n.n ?? 0) * 1.2);
-  if (n.t === 'concept') return Math.min(16, 6 + Math.sqrt(n.w ?? deg) * 1.6);
+  if (n.t === 'concept') return Math.min(14, 5 + Math.sqrt(n.w ?? deg) * 1.3);
   if (n.t === 'entity') return Math.min(7, 2.6 + Math.sqrt(deg) * 0.7);
   return Math.min(8, 3.4 + Math.sqrt(deg) * 0.8);
 }
 
 const easeOutCubic = (k: number): number => 1 - (1 - k) ** 3;
+const easeInOutCubic = (k: number): number => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2);
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/** Principal axes of the node cloud (longest first), by Jacobi eigen-decomposition of the 3×3 covariance. */
+function principalAxes(ns: { x: number; y: number; z: number }[]): Vector3[] {
+  const m = [0, 0, 0];
+  for (const n of ns) {
+    m[0] += n.x / ns.length;
+    m[1] += n.y / ns.length;
+    m[2] += n.z / ns.length;
+  }
+  const a = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const n of ns) {
+    const d = [n.x - m[0], n.y - m[1], n.z - m[2]];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) a[i][j] += d[i] * d[j];
+  }
+  const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 30; sweep++) {
+    for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+      if (Math.abs(a[p][q]) < 1e-9) continue;
+      const th = 0.5 * Math.atan2(2 * a[p][q], a[q][q] - a[p][p]);
+      const c = Math.cos(th);
+      const s = Math.sin(th);
+      for (let k = 0; k < 3; k++) {
+        const akp = a[k][p];
+        const akq = a[k][q];
+        a[k][p] = c * akp - s * akq;
+        a[k][q] = s * akp + c * akq;
+      }
+      for (let k = 0; k < 3; k++) {
+        const apk = a[p][k];
+        const aqk = a[q][k];
+        a[p][k] = c * apk - s * aqk;
+        a[q][k] = s * apk + c * aqk;
+      }
+      for (let k = 0; k < 3; k++) {
+        const vkp = v[k][p];
+        const vkq = v[k][q];
+        v[k][p] = c * vkp - s * vkq;
+        v[k][q] = s * vkp + c * vkq;
+      }
+    }
+  }
+  return [0, 1, 2]
+    .map((i) => ({ e: a[i][i], v: new Vector3(v[0][i], v[1][i], v[2][i]).normalize() }))
+    .sort((p, q) => q.e - p.e)
+    .map((x) => x.v);
+}
 
 /** A soft round dot for the directional particles. */
 function dotTexture(): CanvasTexture {
@@ -330,7 +383,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   // ------------------------------------------------------------ 3D data
 
   type N3 = GNode3 & { rad: number; vx?: number; vy?: number; vz?: number; fx?: number; fy?: number; fz?: number; __proxy?: Mesh };
-  type L3 = { source: N3; target: N3; r: number };
+  type L3 = { source: N3; target: N3; r: number; i: number };
   const deg = new Array<number>(data.nodes.length).fill(0);
   for (const e of data.edges) {
     deg[e.a]++;
@@ -347,7 +400,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     return o;
   });
   const n3ById = new Map(nodes3.map((n) => [n.id, n]));
-  const links3: L3[] = data.edges.map((e) => ({ source: nodes3[e.a], target: nodes3[e.b], r: e.r }));
+  const links3: L3[] = data.edges.map((e, i) => ({ source: nodes3[e.a], target: nodes3[e.b], r: e.r, i }));
   const linksOf = new Map<N3, L3[]>(nodes3.map((n) => [n, []]));
   for (const l of links3) {
     linksOf.get(l.source)!.push(l);
@@ -359,6 +412,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     nodeVisible(l.source) && nodeVisible(l.target) && (l.r >= ALL_RELS.length ? showEntities : rels.has(l.r));
 
   let hover: N3 | null = null;
+  let dragging: N3 | null = null;
   let focus: PageId | undefined;
   const hiNodes = new Set<N3>();
   let hiList: L3[] = [];
@@ -421,8 +475,8 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   const sv = new Vector3();
   const pv = new Vector3();
   const tmpC = new Color();
-  const syncNodes = (): void => {
-    for (const n of nodes3) {
+  const syncNodes = (list: N3[] = nodes3): void => {
+    for (const n of list) {
       const [m, j] = slot.get(n)!;
       const s = nodeVisible(n) ? n.rad * (n === hover ? 1.22 : 1) : 0;
       m4.compose(pv.set(n.x * introK, n.y * introK, n.z * introK), q0, sv.setScalar(s));
@@ -436,7 +490,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     for (const n of nodes3) {
       const [m, j] = slot.get(n)!;
       tmpC.copy(nodeColor(n));
-      if (c && !hiNodes.has(n)) tmpC.lerp(bg, 0.8);
+      if (c && !hiNodes.has(n)) tmpC.lerp(bg, 0.72);
       m.setColorAt(j, tmpC);
     }
     for (const m of tiers) if (m.instanceColor) m.instanceColor.needsUpdate = true;
@@ -460,12 +514,10 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     arr[k + 4] = b.y * introK;
     arr[k + 5] = b.z * introK;
   };
-  const syncLinks = (): void => {
-    let k = 0;
-    for (const l of links3) {
+  const syncLinks = (list: L3[] = links3): void => {
+    for (const l of list) {
       // a hidden link collapses to a point
-      putEnds(linkPos, k, l.source, linkVisible(l) ? l.target : l.source);
-      k += 6;
+      putEnds(linkPos, l.i * 6, l.source, linkVisible(l) ? l.target : l.source);
     }
     linkGeo.attributes.position.needsUpdate = true;
   };
@@ -520,20 +572,87 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   const fg = new ForceGraph3D(host, { controlType: 'trackball', extraRenderers: [new CSS2DRenderer() as never] });
   /** Browser physics: the build layout's forces (forces3d.ts), scaled by our `heat` instead of d3's alpha. */
   let heat = 0;
-  const fLink = forceLink<N3, L3>(links3)
-    .distance((l) => linkDistance(l))
-    .strength(makeLinkStrength(links3));
+  // Per-link spring constants, the same formulas as d3's forceLink (distance, strength, bias by endpoint degree).
+  const strengthOf = makeLinkStrength(links3);
+  const lk = links3.map((l) => {
+    const ds = linksOf.get(l.source)!.length;
+    const dt = linksOf.get(l.target)!.length;
+    return { l, dist: linkDistance(l), k: strengthOf(l), bias: ds / (ds + dt) };
+  });
   const fCharge = forceManyBody<N3>().strength(chargeStrength).distanceMax(CHARGE_DISTANCE_MAX).theta(CHARGE_THETA);
+  let simRandom: () => number = Math.random;
+  /**
+   * Only the dragged node's neighbourhood is simulated: everything within ACTIVE_HOPS links of it (not walking through
+   * the pinned root/topics), capped at ACTIVE_MAX nodes. The rest has zero velocity and stays exactly where it is,
+   * which is what "the rest of the graph barely moves" asks for, and keeps a drag on 2,000 nodes cheap.
+   */
+  let active: N3[] = [];
+  let activeLinks: typeof lk = [];
+  /** Links with at least one simulated end: the ones whose drawn segment can move. */
+  let activeLinkList: L3[] = [];
+  const activeSet = new Set<N3>();
+  const activate = (from: N3): void => {
+    activeSet.clear();
+    activeSet.add(from);
+    let frontier = [from];
+    for (let hop = 0; hop < ACTIVE_HOPS && activeSet.size < ACTIVE_MAX; hop++) {
+      const next: N3[] = [];
+      for (const n of frontier) {
+        if (n !== from && (n.root || n.t === 'topic')) continue;
+        for (const l of linksOf.get(n)!) {
+          const m = l.source === n ? l.target : l.source;
+          if (activeSet.has(m) || activeSet.size >= ACTIVE_MAX) continue;
+          activeSet.add(m);
+          next.push(m);
+        }
+      }
+      frontier = next;
+    }
+    active = [...activeSet];
+    activeLinks = lk.filter((e) => activeSet.has(e.l.source) && activeSet.has(e.l.target));
+    activeLinkList = links3.filter((l) => activeSet.has(l.source) || activeSet.has(l.target));
+    // d3's many-body keeps strengths by node.index, so a subset of the nodes works as is.
+    fCharge.initialize?.(active, simRandom, 3);
+  };
+  // Rest positions: a weak spring back to the build layout soaks up what the subset forces don't balance (the
+  // repulsion from inactive nodes is missing), so neighbours follow the drag elastically and settle back.
+  const home = new Map(nodes3.map((n) => [n, [n.x, n.y, n.z] as const]));
   const drive = Object.assign(
     () => {
-      if (heat <= 0) return;
-      fLink(heat);
+      if (heat <= 0 || active.length === 0) return;
+      for (const { l, dist, k, bias } of activeLinks) {
+        const s = l.source;
+        const t = l.target;
+        let x = t.x + (t.vx ?? 0) - s.x - (s.vx ?? 0) || 1e-6;
+        let y = t.y + (t.vy ?? 0) - s.y - (s.vy ?? 0) || 1e-6;
+        let z = t.z + (t.vz ?? 0) - s.z - (s.vz ?? 0) || 1e-6;
+        const len = Math.sqrt(x * x + y * y + z * z);
+        const f = ((len - dist) / len) * heat * k;
+        x *= f;
+        y *= f;
+        z *= f;
+        t.vx = (t.vx ?? 0) - x * bias;
+        t.vy = (t.vy ?? 0) - y * bias;
+        t.vz = (t.vz ?? 0) - z * bias;
+        s.vx = (s.vx ?? 0) + x * (1 - bias);
+        s.vy = (s.vy ?? 0) + y * (1 - bias);
+        s.vz = (s.vz ?? 0) + z * (1 - bias);
+      }
       fCharge(heat);
+      const k = ANCHOR * heat;
+      for (const n of active) {
+        if (n === dragging) continue;
+        const h = home.get(n)!;
+        n.vx = (n.vx ?? 0) + (h[0] - n.x) * k;
+        n.vy = (n.vy ?? 0) + (h[1] - n.y) * k;
+        n.vz = (n.vz ?? 0) + (h[2] - n.z) * k;
+      }
     },
     {
-      initialize(ns: N3[], ...args: unknown[]): void {
-        fLink.initialize?.(ns, ...args);
-        fCharge.initialize?.(ns, ...args);
+      initialize(_ns: N3[], random: () => number): void {
+        simRandom = random;
+        active = [];
+        activeLinks = [];
       },
     },
   );
@@ -568,6 +687,14 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
       const n = obj as N3;
       const m = new Mesh(proxyGeo, proxyMat);
       m.scale.setScalar(n.rad * 1.15);
+      // Pick-only proxy: the renderer skips it (layer test against the camera's layers fails; raycasters use their own
+      // Layers object and still hit it), and its matrix is only recomputed when the engine moves it (beforeRender).
+      m.layers.test = (l) => l !== fg.camera().layers;
+      m.matrixAutoUpdate = false;
+      // Filtered-out nodes can't be hovered, clicked or dragged (DragControls raycasts every node object, visible or not).
+      m.raycast = (rc, hits) => {
+        if (nodeVisible(n)) Mesh.prototype.raycast.call(m, rc, hits);
+      };
       n.__proxy = m;
       if (n.root || n.t === 'topic') {
         // three-forcegraph rebuilds a node's object when a filter shows it again; drop the old label's element by hand.
@@ -598,25 +725,62 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   ctrl.zoomSpeed = 1.1;
   ctrl.panSpeed = 0.5;
   ctrl.dynamicDampingFactor = 0.1;
+  // The controls measured the canvas before it was in the page (0×0), which makes every rotation NaN → no-op.
+  ctrl.handleResize();
   const camera = fg.camera() as PerspectiveCamera;
 
-  const radii = nodes3.map((n) => Math.hypot(n.x, n.y, n.z)).sort((a, b) => a - b);
-  const graphR = radii[Math.floor((radii.length - 1) * 0.98)] + 30;
+  const graphR = Math.max(...nodes3.map((n) => Math.hypot(n.x, n.y, n.z))) + 20;
   ctrl.minDistance = 30;
   ctrl.maxDistance = graphR * 9;
-  /** Camera distance that fits the graph's bounding sphere on this viewport. */
-  const homeDistance = (): number => {
-    const half = (camera.fov * Math.PI) / 360;
-    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    const hHalf = Math.atan(Math.tan(half) * aspect);
-    return (graphR / Math.sin(Math.min(half, hHalf))) * 0.94;
+  /**
+   * Home view: look along the cloud's thinnest principal axis (so the projection is as spread out as possible), with
+   * the longest axis across the screen's long side. Deterministic for a given layout.
+   */
+  const axes = principalAxes(nodes3);
+  const landscape = (): boolean => window.innerWidth >= window.innerHeight;
+  const HOME_DIR = axes[2].clone();
+  // tilt a little so the first view already reads as 3D rather than a flat projection
+  HOME_DIR.addScaledVector(axes[1], 0.32).addScaledVector(axes[0], 0.18).normalize();
+  if (HOME_DIR.z < 0) HOME_DIR.negate();
+  const homeUp = (): Vector3 => {
+    const u = (landscape() ? axes[1] : axes[0]).clone();
+    u.addScaledVector(HOME_DIR, -u.dot(HOME_DIR)).normalize();
+    return u.y < 0 ? u.negate() : u;
   };
-  const HOME_DIR = new Vector3(0.38, 0.3, 1).normalize();
+  /**
+   * Camera distance along HOME_DIR that fits every node's projection inside the viewport (with a margin, and below the
+   * top bar): for a node at camera-space (x, y, z), it fits when d ≥ z + |x| / tan(hFov/2) (same for y).
+   */
+  const homeDistance = (): number => {
+    const tv = Math.tan((camera.fov * Math.PI) / 360);
+    const th = tv * (window.innerWidth / Math.max(1, window.innerHeight));
+    const fwd = HOME_DIR.clone();
+    const up = homeUp();
+    const right = up.clone().cross(fwd).normalize();
+    let d = 0;
+    for (const n of nodes3) {
+      pv.set(n.x, n.y, n.z);
+      const z = pv.dot(fwd);
+      const pad = n.rad + 10;
+      d = Math.max(d, z + (Math.abs(pv.dot(right)) + pad) / (th * 0.9), z + (Math.abs(pv.dot(up)) + pad) / (tv * 0.8));
+    }
+    return Math.max(d, 200);
+  };
   const homeView = (): { x: number; y: number; z: number } => {
     const d = homeDistance();
     return { x: HOME_DIR.x * d, y: HOME_DIR.y * d, z: HOME_DIR.z * d };
   };
+  camera.up.copy(homeUp());
   fg.cameraPosition(homeView(), { x: 0, y: 0, z: 0 }, 0);
+  // Depth cue: fog toward the background colour, from the near side of the cloud to well past its far side.
+  const fog = new Fog(bg.getHex(), 1, 2);
+  scene.fog = fog;
+  const updateFog = (): void => {
+    const dc = camera.position.distanceTo(ctrl.target);
+    fog.color.copy(bg);
+    fog.near = Math.max(1, dc - graphR * 0.4);
+    fog.far = dc + graphR * (isDark() ? 2.2 : 2.6);
+  };
 
   // ------------------------------------------------------------ tooltip
 
@@ -637,7 +801,8 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     const h = tip.offsetHeight;
     let x = ptrX + 16;
     let y = ptrY + 18;
-    if (x + w > window.innerWidth - 8) x = ptrX - w - 16;
+    const pr = panel.isOpen && window.innerWidth >= NARROW ? panel.element.offsetLeft - 8 : window.innerWidth - 8;
+    if (x + w > pr) x = ptrX - w - 16;
     if (y + h > window.innerHeight - 8) y = ptrY - h - 14;
     tip.style.transform = `translate(${Math.round(Math.max(8, x))}px, ${Math.round(Math.max(8, y))}px)`;
   };
@@ -716,7 +881,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     panel.show(g);
     refreshHighlight();
     const home = homeDistance();
-    const dist = n.root ? home * 0.72 : n.t === 'topic' ? Math.max(n.rad * 11, home * 0.3) : n.t === 'concept' ? Math.max(170, n.rad * 16) : 120;
+    const dist = n.root ? home * 0.8 : n.t === 'topic' ? Math.max(n.rad * 18, home * 0.55) : n.t === 'concept' ? Math.max(300, n.rad * 26) : 220;
     const cp = camera.position;
     let dx = cp.x - n.x;
     let dy = cp.y - n.y;
@@ -733,7 +898,9 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     camera.updateMatrixWorld();
     const e = camera.matrixWorld.elements;
     const sx = w >= NARROW ? ((pe.offsetWidth || 360) / 2 + 8) * perPx : 0;
-    const sy = w >= NARROW ? 0 : -((pe.offsetHeight || h * 0.45) / 2) * perPx;
+    // Narrow: centre the node in the strip between the top bar (~64px) and the bottom sheet.
+    const sheet = pe.offsetHeight || h * 0.45;
+    const sy = w >= NARROW ? 0 : -(h / 2 - (64 + Math.max(0, h - sheet - 64) / 2)) * perPx;
     const off = { x: e[0] * sx + e[4] * sy, y: e[1] * sx + e[5] * sy, z: e[2] * sx + e[6] * sy };
     const look = { x: n.x + off.x, y: n.y + off.y, z: n.z + off.z };
     const pos = { x: n.x + dx * dist + off.x, y: n.y + dy * dist + off.y, z: n.z + dz * dist + off.z };
@@ -997,8 +1164,9 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
 
   // --------------------------------------------------- pointer + clicks + drag
 
-  let dragging: N3 | null = null;
   let engineOn = false;
+  let released: N3 | null = null;
+  let dropAt: [number, number, number] = [0, 0, 0];
   let coolFrom = 0;
   let positionsDirty = true;
   fg.onNodeHover((obj: object | null) => {
@@ -1043,6 +1211,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   fg.onNodeDrag((obj: object) => {
     if (!dragging) {
       dragging = obj as N3;
+      if (!engineOn || !activeSet.has(dragging)) activate(dragging);
       hideTip();
       stopDrift();
     }
@@ -1052,13 +1221,26 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     wake();
   })
     .onNodeDragEnd(() => {
+      released = dragging;
+      if (released) dropAt = [released.x, released.y, released.z];
       dragging = null;
       coolFrom = performance.now();
       fg.cooldownTime(COOL_MS);
       wake();
     })
     .onEngineTick(() => {
-      if (!dragging && coolFrom) heat = DRAG_HEAT * (1 - clamp01((performance.now() - coolFrom) / COOL_MS)) ** 2;
+      if (!dragging && coolFrom) {
+        const k = clamp01((performance.now() - coolFrom) / COOL_MS);
+        heat = DRAG_HEAT * (1 - k) ** 2;
+        // The released node glides back to its build-time place; its neighbours follow through the springs.
+        if (released) {
+          const h = home.get(released)!;
+          const e = easeInOutCubic(k);
+          released.fx = released.x = dropAt[0] + (h[0] - dropAt[0]) * e;
+          released.fy = released.y = dropAt[1] + (h[1] - dropAt[1]) * e;
+          released.fz = released.z = dropAt[2] + (h[2] - dropAt[2]) * e;
+        }
+      }
       positionsDirty = true;
     })
     .onEngineStop(() => {
@@ -1066,10 +1248,19 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
       engineOn = false;
       heat = 0;
       coolFrom = 0;
-      for (const n of nodes3) n.vx = n.vy = n.vz = 0;
+      // Land exactly on the build layout (everything is within a few units of it by now): a drag never leaves a trace.
+      for (const n of active) {
+        const h = home.get(n)!;
+        [n.x, n.y, n.z] = h;
+        n.vx = n.vy = n.vz = 0;
+        if (n.root || n.t === 'topic') [n.fx, n.fy, n.fz] = h; // pinned in the layout: pin again at home
+        else n.fx = n.fy = n.fz = undefined;
+        n.__proxy?.position.set(h[0], h[1], h[2]);
+      }
+      released = null;
       fg.cooldownTicks(0);
       positionsDirty = true;
-      scheduleIdle();
+      wake();
     });
 
   // ------------------------------------------- idle pause (hard requirement)
@@ -1108,13 +1299,22 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
         camera.lookAt(t);
       }
     }
-    if (positionsDirty || engineOn) {
+    if (positionsDirty) {
       positionsDirty = false;
-      syncNodes();
-      syncLinks();
+      if (engineOn && introK === 1 && active.length < nodes3.length) {
+        // only the simulated neighbourhood moves
+        for (const n of active) n.__proxy?.updateMatrix();
+        syncNodes(active);
+        syncLinks(activeLinkList);
+      } else {
+        for (const n of nodes3) n.__proxy?.updateMatrix();
+        syncNodes();
+        syncLinks();
+      }
     }
     if (hiList.length > 0) syncHi(now);
     fadeLabels();
+    updateFog();
   };
   const rr = renderer.render.bind(renderer);
   renderer.render = (s, c) => {
@@ -1223,6 +1423,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     running: () => running,
     animating: () => animating(),
     engineOn: () => engineOn,
+    active: () => [active.length, activeLinks.length, heat, dragging?.id, active.slice(0, 6).map((n) => [n.id, n.fx !== undefined, n.vx])],
     count: () => nodes3.length,
     positions: () => nodes3.map((n) => [n.x, n.y, n.z]),
     /** The visible on-screen node of type `t` nearest the middle of the area the panel leaves free, in front of the centre. */
@@ -1235,7 +1436,10 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
         const [x, y, z] = project(n);
         if (z > 1 || x < 30 || x > w - 30 || y < 90 || y > h - 30) continue;
         const d = Math.hypot(x - w / 2, y - h / 2);
-        if (!best || d < best[0]) best = [d, n.id];
+        if (best && d >= best[0]) continue;
+        const b = host.getBoundingClientRect();
+        if (pickAt({ clientX: b.left + x, clientY: b.top + y } as MouseEvent) !== n) continue; // occluded by another node
+        best = [d, n.id];
       }
       return best ? best[1] : null;
     },
