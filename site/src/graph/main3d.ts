@@ -1,50 +1,72 @@
 /**
- * SPIKE (branch spike/graph-3d): the homepage graph drawn with
- * 3d-force-graph instead of the hand-rolled 2D canvas renderer.
+ * SPIKE (branch spike/graph-3d, v2): the homepage graph in 3D.
  *
  * Kept from main.ts (copied verbatim, not shared, so the 2D code stays
- * untouched): theme toggle, graph.json loader, side preview panel, search
- * (instant + Pagefind fallback) and the filter popover.
+ * untouched): theme toggle, side preview panel, search (instant + Pagefind
+ * fallback) and the filter popover.
  *
- * New here:
- * - Positions are the build-time x/y plus a z spread by type, pinned with
- *   fx/fy/fz and `cooldownTicks(0)`: nothing re-layouts in the browser.
- * - Glassy spheres (MeshPhysicalMaterial + clearcoat under a PMREM room
- *   environment), thin translucent links, HTML labels via CSS2DRenderer.
- * - Idle pause (hard requirement): 3d-force-graph renders every frame by
- *   default; here the rAF loop is paused once there has been no input,
- *   no camera tween and no auto-rotate for IDLE_MS, and on hidden tabs.
- *   Auto-rotate runs at most AUTO_ROTATE_MS, then the loop pauses.
+ * v2:
+ * - Positions come from the build-time 3D force layout (`layout3d.ts`,
+ *   shipped in `graph-3d.json`): a real volumetric cloud, same every load.
+ * - Drawing is ours, not 3d-force-graph's: three InstancedMesh sphere tiers
+ *   (3 draw calls for any node count) and one merged LineSegments for all
+ *   links, plus a small highlight layer (bright links + directional dots).
+ *   3d-force-graph still runs the camera (trackball), drag, hover picking
+ *   and the d3-force-3d engine; its node objects are invisible proxies.
+ * - Drag: the engine runs the same forces as the build (`forces3d.ts`) with
+ *   our own `heat` instead of d3's alpha, so the committed layout is near
+ *   equilibrium and only the dragged node's neighbourhood moves. After
+ *   release, heat decays to 0 over COOL_MS and the engine stops.
+ * - Labels only on root and topics (CSS2D), faded by depth; everything
+ *   else via a hover tooltip.
+ * - Idle pause (hard requirement): the rAF loop pauses once there is no
+ *   input, camera tween, drag cool-down, intro or drift for IDLE_MS, and
+ *   on hidden tabs.
  */
 import ForceGraph3D from '3d-force-graph';
+import { forceLink, forceManyBody } from 'd3-force-3d';
 import {
   AmbientLight,
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
   Color,
   DirectionalLight,
+  DynamicDrawUsage,
+  IcosahedronGeometry,
+  InstancedMesh,
+  LineBasicMaterial,
+  LineSegments,
+  Matrix4,
   Mesh,
-  Raycaster,
-  Vector2,
-  Vector3,
+  MeshBasicMaterial,
   MeshPhysicalMaterial,
   PMREMGenerator,
+  Points,
+  PointsMaterial,
+  Quaternion,
+  Raycaster,
   SphereGeometry,
-  type Material,
+  Vector2,
+  Vector3,
   type Object3D,
+  type PerspectiveCamera,
   type WebGLRenderer,
 } from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
-import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { GNode, GraphData } from './build';
+import type { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js';
+import type { GNode } from './build';
+import type { GNode3, GraphData3 } from './layout3d';
 import type { PageId } from '../lib/content-index';
 import { BASE, toRoute } from '../lib/routes';
 import { TYPE_LABEL } from '../lib/labels';
-import { isRootNode } from './lod';
 import { relatedSources } from './interaction';
 import { searchNodes } from './search';
 import { applyFilters, DEFAULT_FILTERS, normalizeDateRange, type Filters, type SourceType } from './filters';
 import { REL_LABEL } from '../lib/labels';
 import type { Rel } from '../lib/schema';
+import { CHARGE_DISTANCE_MAX, CHARGE_THETA, chargeStrength, linkDistance, makeLinkStrength } from './forces3d';
 
 type ScreenRect = { x0: number; y0: number; x1: number; y1: number };
 type Level = 0 | 1 | 2;
@@ -57,40 +79,44 @@ const PAGEFIND_LIMIT = 5;
 
 /** Camera flight length (ms); 0 under prefers-reduced-motion. */
 const FLY_MS = 900;
-/** No input, tween or auto-rotate for this long → pauseAnimation(). */
+/** No input, tween, cool-down, intro or drift for this long → pauseAnimation(). */
 const IDLE_MS = 1500;
-/** Auto-rotate never runs longer than this in one go; then the loop pauses. */
-const AUTO_ROTATE_MS = 24000;
-/** A concept/source label shows once its sphere is at least this many px across on screen (plus hovered/focused ones). */
-const LABEL_MIN_PX = 12;
-/** Camera elevation of the home view, in degrees above the ground plane. */
-const HOME_ELEVATION = 38;
+/** Intro: positions ease from INTRO_FROM × final to final over INTRO_MS. */
+const INTRO_MS = 1300;
+const INTRO_FROM = 0.05;
+/** After the intro, the camera drifts round the graph this long (unless touched), then the loop pauses. */
+const DRIFT_MS = 9000;
+const DRIFT_RAD_PER_MS = 0.00011;
+/** Drag physics: heat while a node is held, and how long it cools after release. */
+const DRAG_HEAT = 0.3;
+const COOL_MS = 2500;
+/** Hovering keeps the loop running this long so the directional dots visibly flow. */
+const HOVER_FLOW_MS = 2500;
 
-/** Sphere radius in world units, from the build-time radius. */
-function sphereR(n: GNode): number {
-  if (isRootNode(n)) return 44;
-  if (n.t === 'topic') return 34;
-  if (n.t === 'concept') return Math.max(10, n.r * 0.62);
-  return n.t === 'entity' ? 5 : 6.5;
+/** Sphere radius in world units, from importance `w` (concepts, topics) or degree (sources, entities). */
+function radius3(n: GNode, deg: number): number {
+  if (n.root) return 34;
+  if (n.t === 'topic') return 20 + Math.min(8, Math.sqrt(n.n ?? 0) * 1.2);
+  if (n.t === 'concept') return Math.min(16, 6 + Math.sqrt(n.w ?? deg) * 1.6);
+  if (n.t === 'entity') return Math.min(7, 2.6 + Math.sqrt(deg) * 0.7);
+  return Math.min(8, 3.4 + Math.sqrt(deg) * 0.8);
 }
 
-/** Deterministic hash of an id to [-1, 1), so z is the same on every load. */
-function hash01(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return ((h >>> 0) / 4294967296) * 2 - 1;
-}
+const easeOutCubic = (k: number): number => 1 - (1 - k) ** 3;
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-/** Height (three's y) spread by type: root and topics near the ground plane, concepts a layer above/below, sources and entities further. */
-function zOf(n: GNode): number {
-  const u = hash01(n.id);
-  if (isRootNode(n)) return 0;
-  if (n.t === 'topic') return u * 80;
-  if (n.t === 'concept') return Math.sign(u || 1) * (140 + Math.abs(u) * 220);
-  return Math.sign(u || 1) * (260 + Math.abs(u) * 380);
+/** A soft round dot for the directional particles. */
+function dotTexture(): CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.55, 'rgba(255,255,255,0.9)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 32, 32);
+  return new CanvasTexture(c);
 }
 
 function media(q: string): MediaQueryList | null {
@@ -152,11 +178,13 @@ function setupTheme(root: HTMLElement, onChange: () => void): void {
   sync();
 }
 
-async function loadGraph(): Promise<GraphData | null> {
+/** `graph-3d.json` (build-time 3D layout); `?synth=2000` loads the synthetic 2,000-node scale demo instead. */
+async function loadGraph(): Promise<GraphData3 | null> {
+  const synth = new URLSearchParams(location.search).get('synth') === '2000';
   try {
-    const res = await fetch(`${BASE}/data/graph.json`);
+    const res = await fetch(`${BASE}/data/${synth ? 'graph-synth-2000.json' : 'graph-3d.json'}`);
     if (!res.ok) return null;
-    const data = (await res.json()) as GraphData;
+    const data = (await res.json()) as GraphData3;
     return Array.isArray(data?.nodes) && Array.isArray(data.edges) ? data : null;
   } catch {
     return null;
@@ -192,7 +220,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
 }
 
 /** Side preview panel (bottom sheet on narrow screens). All data goes in via textContent. */
-function createPanel(root: HTMLElement, data: GraphData, onClose: () => void, onToggle: () => void) {
+function createPanel(root: HTMLElement, data: GraphData3, onClose: () => void, onToggle: () => void) {
   const panel = root.querySelector<HTMLElement>('.graph-panel')!;
   const type = panel.querySelector<HTMLElement>('.graph-panel__type')!;
   const title = panel.querySelector<HTMLElement>('.graph-panel__title')!;
@@ -267,7 +295,6 @@ function createPanel(root: HTMLElement, data: GraphData, onClose: () => void, on
   };
 }
 
-
 export async function initGraph3d(root: HTMLElement): Promise<void> {
   const host = root.querySelector<HTMLElement>('.graph-canvas');
   const status = root.querySelector<HTMLElement>('.graph-status');
@@ -302,313 +329,398 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
 
   // ------------------------------------------------------------ 3D data
 
-  type N3 = GNode & { z: number; fx: number; fy: number; fz: number; __mesh?: Mesh; __label?: CSS2DObject };
-  type L3 = { source: PageId | N3; target: PageId | N3; r: number; a: PageId; b: PageId };
-  const nodes3: N3[] = data.nodes.map((n) => {
-    const z = zOf(n);
-    // The 2D layout lies on the ground plane (x, z); the spread goes up/down (y), so orbit's turntable rotation spins the ring.
-    return { ...n, y: z, z: n.y, fx: n.x, fy: z, fz: n.y };
+  type N3 = GNode3 & { rad: number; vx?: number; vy?: number; vz?: number; fx?: number; fy?: number; fz?: number; __proxy?: Mesh };
+  type L3 = { source: N3; target: N3; r: number };
+  const deg = new Array<number>(data.nodes.length).fill(0);
+  for (const e of data.edges) {
+    deg[e.a]++;
+    deg[e.b]++;
+  }
+  const nodes3: N3[] = data.nodes.map((n, i) => {
+    const o: N3 = { ...n, rad: radius3(n, deg[i]) };
+    // Root and topics are fixed in the build layout; pin them here too so the browser forces have the same equilibrium.
+    if (n.root || n.t === 'topic') {
+      o.fx = n.x;
+      o.fy = n.y;
+      o.fz = n.z;
+    }
+    return o;
   });
   const n3ById = new Map(nodes3.map((n) => [n.id, n]));
-  const links3: L3[] = data.edges.map((e) => ({ source: data.nodes[e.a].id, target: data.nodes[e.b].id, r: e.r, a: data.nodes[e.a].id, b: data.nodes[e.b].id }));
-  const linksOf = new Map<PageId, L3[]>();
+  const links3: L3[] = data.edges.map((e) => ({ source: nodes3[e.a], target: nodes3[e.b], r: e.r }));
+  const linksOf = new Map<N3, L3[]>(nodes3.map((n) => [n, []]));
   for (const l of links3) {
-    for (const id of [l.a, l.b]) {
-      let arr = linksOf.get(id);
-      if (!arr) linksOf.set(id, (arr = []));
-      arr.push(l);
-    }
+    linksOf.get(l.source)!.push(l);
+    linksOf.get(l.target)!.push(l);
   }
+  const maxDeg = Math.max(1, ...deg);
   const nodeVisible = (n: N3): boolean => visible.has(n.id) && (n.t !== 'entity' || showEntities);
-  const linkVisible = (l: L3): boolean => {
-    const a = n3ById.get(l.a)!;
-    const b = n3ById.get(l.b)!;
-    if (!nodeVisible(a) || !nodeVisible(b)) return false;
-    return l.r >= ALL_RELS.length ? showEntities : rels.has(l.r);
-  };
-
-  // ------------------------------------------------------ look (materials)
-
-  const css = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#64748b';
-  const isDark = (): boolean => document.documentElement.dataset.theme === 'dark';
-  const KINDS = ['root', 'topic', 'concept', 'paper', 'blog', 'video', 'podcast', 'entity'] as const;
-  type Kind = (typeof KINDS)[number];
-  const kindOf = (n: GNode): Kind => (isRootNode(n) ? 'root' : (n.t as Kind));
-  const big = (k: Kind): boolean => k === 'root' || k === 'topic';
-  const geo = {
-    big: new SphereGeometry(1, 64, 40),
-    mid: new SphereGeometry(1, 40, 24),
-    small: new SphereGeometry(1, 20, 14),
-  };
-  type MatSet = { normal: MeshPhysicalMaterial; dim: MeshPhysicalMaterial; hi: MeshPhysicalMaterial };
-  const makeMat = (k: Kind): MeshPhysicalMaterial =>
-    new MeshPhysicalMaterial({
-      roughness: big(k) ? 0.18 : 0.3,
-      metalness: 0,
-      clearcoat: 1,
-      clearcoatRoughness: 0.08,
-      sheen: big(k) ? 0.5 : 0.25,
-      sheenRoughness: 0.35,
-      envMapIntensity: 0.9,
-    });
-  const mats = {} as Record<Kind, MatSet>;
-  for (const k of KINDS) {
-    const dim = makeMat(k);
-    dim.transparent = true;
-    dim.opacity = 0.14;
-    dim.depthWrite = false;
-    const hi = makeMat(k);
-    mats[k] = { normal: makeMat(k), dim, hi };
-  }
-  let linkRgb = '15,23,42';
-  let accent = '#3730a3';
-  /**
-   * Dark mode: the site's dark tokens are pastel text colours and read as washed-out white on a lit sphere, so the
-   * spheres use the mid tone halfway between the light and dark token instead.
-   */
-  const LIGHT_TOKEN: Record<Kind, string> = {
-    root: '#3730a3', topic: '#3730a3', concept: '#0f766e', paper: '#1d4ed8', blog: '#b45309', video: '#be123c', podcast: '#6d28d9', entity: '#475569',
-  };
-  const paintMaterials = (): void => {
-    const dark = isDark();
-    for (const k of KINDS) {
-      const c = new Color(css(`--c-${k === 'root' ? 'topic' : k}`));
-      if (dark) c.lerp(new Color(LIGHT_TOKEN[k]), k === 'root' || k === 'topic' ? 0.55 : 0.6);
-      else if (k === 'root' || k === 'topic') c.lerp(new Color('#6366f1'), 0.35);
-      for (const m of [mats[k].normal, mats[k].dim, mats[k].hi]) {
-        m.color.copy(c);
-        m.sheenColor.set(dark ? '#c7d2fe' : '#e0e7ff');
-      }
-      mats[k].hi.emissive.copy(c);
-      mats[k].hi.emissiveIntensity = dark ? 0.18 : 0.12;
-    }
-    linkRgb = dark ? '203,213,225' : '30,41,59';
-    accent = css('--c-topic');
-  };
-  paintMaterials();
+  const linkVisible = (l: L3): boolean =>
+    nodeVisible(l.source) && nodeVisible(l.target) && (l.r >= ALL_RELS.length ? showEntities : rels.has(l.r));
 
   let hover: N3 | null = null;
   let focus: PageId | undefined;
-  const hiNodes = new Set<PageId>();
-  const hiLinks = new Set<L3>();
+  const hiNodes = new Set<N3>();
+  let hiList: L3[] = [];
   const centre = (): N3 | null => hover ?? (focus !== undefined ? n3ById.get(focus) ?? null : null);
 
-  // --------------------------------------------------------------- labels
+  // ------------------------------------------------------------- colours
 
-  const makeLabel = (n: N3): CSS2DObject => {
-    const k = kindOf(n);
-    const div = el('div', `g3-label g3-label--${k === 'root' ? 'root' : big(k) ? 'topic' : n.t === 'concept' ? 'concept' : 'source'}`);
-    div.append(el('span', 'g3-label__name', n.l));
-    if (big(k) && n.n) div.append(el('span', 'g3-label__sub', `${n.n} 份素材`));
-    const o = new CSS2DObject(div);
-    // Anchor the label's top edge just under the sphere (local units: the mesh is a unit sphere scaled by r).
-    o.position.set(0, -1.18, 0);
-    o.center.set(0.5, 0);
-    // Root and topic labels are always shown; concepts fade in by distance; sources only on hover/focus.
-    o.visible = big(k) || n.t === 'concept';
-    if (n.t === 'concept') div.classList.add('is-hidden');
-    return o;
+  const css = (name: string, from: Element = document.documentElement): string =>
+    getComputedStyle(from).getPropertyValue(name).trim() || '#64748b';
+  const isDark = (): boolean => document.documentElement.dataset.theme === 'dark';
+  /** Light-theme tokens. Dark mode: the site's dark tokens are pastel text colours that read as washed-out white on a lit sphere, so spheres use a mid tone. */
+  const LIGHT_TOKEN: Record<string, string> = {
+    topic: '#3730a3', concept: '#0f766e', paper: '#1d4ed8', blog: '#b45309', video: '#be123c', podcast: '#6d28d9', entity: '#475569',
+  };
+  const typeColor = new Map<string, Color>();
+  const bg = new Color();
+  const accent = new Color();
+  const neutral = new Color();
+  let linkOpacity = 0.2;
+  const paintColors = (): void => {
+    const dark = isDark();
+    for (const t of Object.keys(LIGHT_TOKEN)) {
+      const c = new Color(css(`--c-${t}`));
+      if (dark) c.lerp(new Color(LIGHT_TOKEN[t]), t === 'topic' ? 0.5 : 0.55);
+      else if (t === 'topic') c.lerp(new Color('#6366f1'), 0.35);
+      typeColor.set(t, c);
+    }
+    bg.set(css('--g-bg'));
+    accent.set(dark ? '#a5b4fc' : '#4f46e5');
+    neutral.set(dark ? '#cbd5e1' : '#334155');
+    linkOpacity = dark ? 0.2 : 0.26;
+  };
+  const nodeColor = (n: N3): Color => typeColor.get(n.t) ?? typeColor.get('entity')!;
+  paintColors();
+
+  // --------------------------------------------------------------- scene
+  // Instanced spheres, three resolution tiers; a hidden node gets scale 0.
+
+  const GEO = { big: new SphereGeometry(1, 48, 32), mid: new SphereGeometry(1, 28, 18), small: new SphereGeometry(1, 16, 12) };
+  type Tier = keyof typeof GEO;
+  const tierOf = (n: N3): Tier => (n.root || n.t === 'topic' ? 'big' : n.t === 'concept' ? 'mid' : 'small');
+  const slot = new Map<N3, [InstancedMesh, number]>();
+  const tiers = (Object.keys(GEO) as Tier[]).map((t) => {
+    const members = nodes3.filter((n) => tierOf(n) === t);
+    const m = new InstancedMesh(
+      GEO[t],
+      new MeshPhysicalMaterial({ roughness: t === 'small' ? 0.34 : 0.22, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 0.85 }),
+      Math.max(1, members.length),
+    );
+    m.count = members.length;
+    m.instanceMatrix.setUsage(DynamicDrawUsage);
+    m.frustumCulled = false;
+    members.forEach((n, j) => slot.set(n, [m, j]));
+    return m;
+  });
+
+  let introK = reduced() ? 1 : INTRO_FROM;
+  const m4 = new Matrix4();
+  const q0 = new Quaternion();
+  const sv = new Vector3();
+  const pv = new Vector3();
+  const tmpC = new Color();
+  const syncNodes = (): void => {
+    for (const n of nodes3) {
+      const [m, j] = slot.get(n)!;
+      const s = nodeVisible(n) ? n.rad * (n === hover ? 1.22 : 1) : 0;
+      m4.compose(pv.set(n.x * introK, n.y * introK, n.z * introK), q0, sv.setScalar(s));
+      m.setMatrixAt(j, m4);
+    }
+    for (const m of tiers) m.instanceMatrix.needsUpdate = true;
+  };
+  /** Instance colours: type colour; while something is hovered/focused, the rest fade toward the background (no transparency sorting needed). */
+  const paintNodes = (): void => {
+    const c = centre();
+    for (const n of nodes3) {
+      const [m, j] = slot.get(n)!;
+      tmpC.copy(nodeColor(n));
+      if (c && !hiNodes.has(n)) tmpC.lerp(bg, 0.8);
+      m.setColorAt(j, tmpC);
+    }
+    for (const m of tiers) if (m.instanceColor) m.instanceColor.needsUpdate = true;
   };
 
-  // --------------------------------------------------------------- graph
+  // All links in one LineSegments; colour per end (endpoint type colour mixed with a neutral), one opacity.
+  const linkPos = new Float32Array(links3.length * 6);
+  const linkCol = new Float32Array(links3.length * 6);
+  const linkGeo = new BufferGeometry();
+  linkGeo.setAttribute('position', new BufferAttribute(linkPos, 3).setUsage(DynamicDrawUsage));
+  linkGeo.setAttribute('color', new BufferAttribute(linkCol, 3));
+  const linkMat = new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: linkOpacity, depthWrite: false });
+  const linkLines = new LineSegments(linkGeo, linkMat);
+  linkLines.frustumCulled = false;
+  linkLines.renderOrder = 1;
+  const putEnds = (arr: Float32Array, k: number, a: N3, b: N3): void => {
+    arr[k] = a.x * introK;
+    arr[k + 1] = a.y * introK;
+    arr[k + 2] = a.z * introK;
+    arr[k + 3] = b.x * introK;
+    arr[k + 4] = b.y * introK;
+    arr[k + 5] = b.z * introK;
+  };
+  const syncLinks = (): void => {
+    let k = 0;
+    for (const l of links3) {
+      // a hidden link collapses to a point
+      putEnds(linkPos, k, l.source, linkVisible(l) ? l.target : l.source);
+      k += 6;
+    }
+    linkGeo.attributes.position.needsUpdate = true;
+  };
+  const paintLinks = (): void => {
+    let k = 0;
+    for (const l of links3) {
+      tmpC.copy(nodeColor(l.source)).lerp(neutral, 0.45).toArray(linkCol, k);
+      tmpC.copy(nodeColor(l.target)).lerp(neutral, 0.45).toArray(linkCol, k + 3);
+      k += 6;
+    }
+    linkGeo.attributes.color.needsUpdate = true;
+  };
 
-  const ring = data.ring ?? 1000;
-  const fg = new ForceGraph3D(host, { controlType: 'orbit', extraRenderers: [new CSS2DRenderer() as never] });
+  // Highlight layer: the hovered/focused node's links, bright, with two dots flowing source → target on each.
+  const hiPos = new Float32Array(maxDeg * 6);
+  const hiGeo = new BufferGeometry();
+  hiGeo.setAttribute('position', new BufferAttribute(hiPos, 3).setUsage(DynamicDrawUsage));
+  const hiMat = new LineBasicMaterial({ color: accent, transparent: true, opacity: 0.85, depthWrite: false });
+  const hiLines = new LineSegments(hiGeo, hiMat);
+  hiLines.frustumCulled = false;
+  hiLines.renderOrder = 2;
+  const DOTS_PER_LINK = 2;
+  const dotPos = new Float32Array(maxDeg * DOTS_PER_LINK * 3);
+  const dotGeo = new BufferGeometry();
+  dotGeo.setAttribute('position', new BufferAttribute(dotPos, 3).setUsage(DynamicDrawUsage));
+  const dotMat = new PointsMaterial({ color: accent, size: 5, sizeAttenuation: false, map: dotTexture(), transparent: true, depthWrite: false });
+  const dots = new Points(dotGeo, dotMat);
+  dots.frustumCulled = false;
+  dots.renderOrder = 3;
+  const syncHi = (now: number): void => {
+    let k = 0;
+    let d = 0;
+    for (const l of hiList) {
+      putEnds(hiPos, k, l.source, l.target);
+      for (let p = 0; p < DOTS_PER_LINK; p++) {
+        const f = (now * 0.00045 + p / DOTS_PER_LINK + (l.source.rad % 1)) % 1;
+        dotPos[d] = hiPos[k] + (hiPos[k + 3] - hiPos[k]) * f;
+        dotPos[d + 1] = hiPos[k + 1] + (hiPos[k + 4] - hiPos[k + 1]) * f;
+        dotPos[d + 2] = hiPos[k + 2] + (hiPos[k + 5] - hiPos[k + 2]) * f;
+        d += 3;
+      }
+      k += 6;
+    }
+    hiGeo.setDrawRange(0, hiList.length * 2);
+    dotGeo.setDrawRange(0, hiList.length * DOTS_PER_LINK);
+    hiGeo.attributes.position.needsUpdate = true;
+    dotGeo.attributes.position.needsUpdate = true;
+  };
+
+  // ------------------------------------------------- graph engine + camera
+
+  const fg = new ForceGraph3D(host, { controlType: 'trackball', extraRenderers: [new CSS2DRenderer() as never] });
+  /** Browser physics: the build layout's forces (forces3d.ts), scaled by our `heat` instead of d3's alpha. */
+  let heat = 0;
+  const fLink = forceLink<N3, L3>(links3)
+    .distance((l) => linkDistance(l))
+    .strength(makeLinkStrength(links3));
+  const fCharge = forceManyBody<N3>().strength(chargeStrength).distanceMax(CHARGE_DISTANCE_MAX).theta(CHARGE_THETA);
+  const drive = Object.assign(
+    () => {
+      if (heat <= 0) return;
+      fLink(heat);
+      fCharge(heat);
+    },
+    {
+      initialize(ns: N3[], ...args: unknown[]): void {
+        fLink.initialize?.(ns, ...args);
+        fCharge.initialize?.(ns, ...args);
+      },
+    },
+  );
+  const proxyGeo = new IcosahedronGeometry(1, 1);
+  const proxyMat = new MeshBasicMaterial({ visible: false });
+  const labelOf = new Map<N3, CSS2DObject>();
+  const makeLabel = (n: N3): CSS2DObject => {
+    const div = el('div', `g3-label g3-label--${n.root ? 'root' : 'topic'}`);
+    div.append(el('span', 'g3-label__name', n.l));
+    if (n.n) div.append(el('span', 'g3-label__sub', `${n.n} 份素材`));
+    const o = new CSS2DObject(div);
+    o.position.set(0, -1.12, 0); // local units: the proxy is a unit sphere scaled by its radius
+    o.center.set(0.5, 0);
+    div.style.opacity = '0';
+    return o;
+  };
   fg.showNavInfo(false)
     .backgroundColor('rgba(0,0,0,0)')
     .width(window.innerWidth)
     .height(window.innerHeight)
-    .enableNodeDrag(false)
+    .numDimensions(3)
+    .enableNodeDrag(true)
     .nodeLabel(() => '')
-    .linkLabel(() => '')
     .cooldownTicks(0)
     .warmupTicks(0)
     .nodeId('id')
+    .d3Force('link', null)
+    .d3Force('charge', null)
+    .d3Force('center', null)
+    .d3Force('drive', drive as never)
     .nodeThreeObject((obj: object) => {
       const n = obj as N3;
-      const k = kindOf(n);
-      const m = new Mesh(big(k) ? geo.big : n.t === 'concept' ? geo.mid : geo.small, mats[k].normal);
-      m.scale.setScalar(sphereR(n));
-      // three-forcegraph rebuilds a node's object when a filter shows it again; CSS2DObject only removes its own element
-      // when it is the object removed, not a child of it, so drop the previous label's element by hand.
-      n.__label?.element.remove();
-      const label = makeLabel(n);
-      m.add(label);
-      n.__mesh = m;
-      n.__label = label;
+      const m = new Mesh(proxyGeo, proxyMat);
+      m.scale.setScalar(n.rad * 1.15);
+      n.__proxy = m;
+      if (n.root || n.t === 'topic') {
+        // three-forcegraph rebuilds a node's object when a filter shows it again; drop the old label's element by hand.
+        labelOf.get(n)?.element.remove();
+        const lab = makeLabel(n);
+        m.add(lab);
+        labelOf.set(n, lab);
+      }
       return m as Object3D;
     })
     .nodeVisibility((n: object) => nodeVisible(n as N3))
-    .linkVisibility((l: object) => linkVisible(l as L3))
-    .linkOpacity(1)
-    .linkWidth(0)
-    .linkColor((l: object) => {
-      if (hiLinks.has(l as L3)) return accent + 'e6';
-      return `rgba(${linkRgb},${centre() ? 0.05 : 0.2})`;
-    })
-    .linkDirectionalParticles((l: object) => (hiLinks.has(l as L3) && !reduced() ? 2 : 0))
-    .linkDirectionalParticleWidth(1.8)
-    .linkDirectionalParticleSpeed(0.005)
-    .linkDirectionalParticleColor(() => accent)
-    .graphData({ nodes: nodes3, links: links3 });
+    .graphData({ nodes: nodes3, links: [] });
 
-  const key = new DirectionalLight(0xffffff, 1.9);
+  const key = new DirectionalLight(0xffffff, 1.8);
   key.position.set(0.6, 1.4, 1);
-  fg.lights([new AmbientLight(0xffffff, 0.75), key]);
+  const rim = new DirectionalLight(0xffffff, 0.5);
+  rim.position.set(-1, -0.6, -0.8);
+  fg.lights([new AmbientLight(0xffffff, 0.7), key, rim]);
   const renderer = fg.renderer() as WebGLRenderer;
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   const scene = fg.scene();
   const pmrem = new PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   pmrem.dispose();
-  const ctrl = fg.controls() as unknown as OrbitControls;
-  ctrl.enableDamping = true;
-  ctrl.dampingFactor = 0.12;
-  ctrl.rotateSpeed = 0.6;
-  ctrl.zoomSpeed = 0.9;
-  ctrl.autoRotateSpeed = 0.35;
-  ctrl.minDistance = 40;
-  ctrl.maxDistance = ring * 7;
-  const camera = fg.camera() as import('three').PerspectiveCamera;
+  scene.add(linkLines, ...tiers, hiLines, dots);
+  const ctrl = fg.controls() as unknown as TrackballControls;
+  ctrl.rotateSpeed = 2.4;
+  ctrl.zoomSpeed = 1.1;
+  ctrl.panSpeed = 0.5;
+  ctrl.dynamicDampingFactor = 0.1;
+  const camera = fg.camera() as PerspectiveCamera;
 
-  /** Camera distance that fits the topic ring (with margin) on this viewport. */
+  const radii = nodes3.map((n) => Math.hypot(n.x, n.y, n.z)).sort((a, b) => a - b);
+  const graphR = radii[Math.floor((radii.length - 1) * 0.98)] + 30;
+  ctrl.minDistance = 30;
+  ctrl.maxDistance = graphR * 9;
+  /** Camera distance that fits the graph's bounding sphere on this viewport. */
   const homeDistance = (): number => {
-    const fov = (camera.fov * Math.PI) / 180;
+    const half = (camera.fov * Math.PI) / 360;
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    // Portrait phones: the ring is width-bound and the side topics' labels stick out past it, so leave more margin.
-    const half = ring * (aspect < 1 ? 1.42 : 1.18);
-    return half / Math.tan(fov / 2) / Math.min(1, aspect);
+    const hHalf = Math.atan(Math.tan(half) * aspect);
+    return (graphR / Math.sin(Math.min(half, hHalf))) * 0.94;
   };
+  const HOME_DIR = new Vector3(0.38, 0.3, 1).normalize();
   const homeView = (): { x: number; y: number; z: number } => {
     const d = homeDistance();
-    const e = (HOME_ELEVATION * Math.PI) / 180;
-    return { x: 0, y: d * Math.sin(e), z: d * Math.cos(e) };
+    return { x: HOME_DIR.x * d, y: HOME_DIR.y * d, z: HOME_DIR.z * d };
   };
   fg.cameraPosition(homeView(), { x: 0, y: 0, z: 0 }, 0);
+
+  // ------------------------------------------------------------ tooltip
+
+  const tip = el('div', 'g3-tip');
+  tip.hidden = true;
+  tip.setAttribute('role', 'tooltip');
+  const tipType = el('span', 'g3-tip__type');
+  const tipTitle = el('span', 'g3-tip__title');
+  const tipMeta = el('span', 'g3-tip__meta');
+  const tipSum = el('span', 'g3-tip__summary');
+  tip.append(tipType, tipTitle, tipMeta, tipSum);
+  root.append(tip);
+  let ptrX = 0;
+  let ptrY = 0;
+  let ptrType = 'mouse';
+  const placeTip = (): void => {
+    const w = tip.offsetWidth;
+    const h = tip.offsetHeight;
+    let x = ptrX + 16;
+    let y = ptrY + 18;
+    if (x + w > window.innerWidth - 8) x = ptrX - w - 16;
+    if (y + h > window.innerHeight - 8) y = ptrY - h - 14;
+    tip.style.transform = `translate(${Math.round(Math.max(8, x))}px, ${Math.round(Math.max(8, y))}px)`;
+  };
+  const showTip = (n: N3): void => {
+    tipType.textContent = n.root ? '根' : TYPE_LABEL[n.t] || '';
+    tipType.dataset.type = n.t;
+    tipTitle.textContent = n.l;
+    const meta = n.t === 'topic' ? (n.n ? `${n.n} 份素材` : '') : [n.o, n.d].filter(Boolean).join(' · ');
+    tipMeta.textContent = meta;
+    tipMeta.hidden = !meta;
+    tipSum.textContent = n.s || '';
+    tipSum.hidden = !n.s;
+    tip.hidden = false;
+    placeTip();
+  };
+  const hideTip = (): void => {
+    tip.hidden = true;
+  };
+  host.addEventListener(
+    'pointermove',
+    (e) => {
+      ptrX = e.clientX;
+      ptrY = e.clientY;
+      ptrType = e.pointerType;
+      if (!tip.hidden) placeTip();
+    },
+    { passive: true },
+  );
+  host.addEventListener('pointerleave', hideTip, { passive: true });
 
   // ---------------------------------------------------- focus + highlight
 
   const refreshHighlight = (): void => {
     hiNodes.clear();
-    hiLinks.clear();
+    hiList = [];
     const c = centre();
     if (c) {
-      hiNodes.add(c.id);
-      for (const l of linksOf.get(c.id) ?? []) {
+      hiNodes.add(c);
+      for (const l of linksOf.get(c) ?? []) {
         if (!linkVisible(l)) continue;
-        hiLinks.add(l);
-        hiNodes.add(l.a === c.id ? l.b : l.a);
+        hiList.push(l);
+        hiNodes.add(l.source === c ? l.target : l.source);
       }
     }
-    for (const n of nodes3) {
-      const m = n.__mesh;
-      if (!m) continue;
-      const set = mats[kindOf(n)];
-      m.material = (!c ? set.normal : n.id === c.id ? set.hi : hiNodes.has(n.id) ? set.normal : set.dim) as Material;
-      const lab = n.__label;
-      if (!lab) continue;
-      lab.element.classList.toggle('is-dim', !!c && !hiNodes.has(n.id));
-      lab.element.classList.toggle('is-hi', !!c && n.id === c.id);
-    }
-    // Re-set the accessors so 3d-force-graph re-digests link colour, width and particles.
-    fg.linkColor(fg.linkColor()).linkWidth(fg.linkWidth()).linkDirectionalParticles(fg.linkDirectionalParticles());
-    updateConceptLabels(true);
+    linkMat.opacity = c ? linkOpacity * 0.35 : linkOpacity;
+    hiMat.color.copy(accent);
+    dotMat.color.copy(accent);
+    dots.visible = !reduced();
+    for (const [n, lab] of labelOf) lab.element.classList.toggle('is-dim', !!c && !hiNodes.has(n));
+    paintNodes();
+    syncNodes();
+    syncHi(performance.now());
     wake();
   };
 
-  /**
-   * Label placement, throttled to ~10/s while the camera moves: root and topics always; concepts once their sphere is
-   * LABEL_MIN_PX across (i.e. near the camera); the hovered/focused node and its neighbours always. Greedy in priority
-   * order, a label overlapping an already placed one is hidden, so dense clusters stay readable.
-   */
-  let lastLabelUpdate = 0;
-  let labelTimer = 0;
-  const textW = (t: string, px: number): number => {
-    let w = 0;
-    for (const ch of t) w += ch.charCodeAt(0) > 0x2e80 ? px : px * 0.56;
-    return w;
-  };
-  const labelBox = new Map<PageId, { w: number; h: number }>();
-  const boxOf = (n: N3): { w: number; h: number } => {
-    let b = labelBox.get(n.id);
-    if (!b) {
-      const k = kindOf(n);
-      const px = k === 'root' ? 17 : k === 'topic' ? 14 : n.t === 'concept' ? 12 : 11;
-      b = { w: Math.min(236, textW(n.l, px)) + 18, h: big(k) && n.n ? px * 1.3 + 22 : px * 1.3 + 8 };
-      labelBox.set(n.id, b);
-    }
-    return b;
-  };
-  const tmpV = new Vector3();
-  const updateConceptLabels = (force = false): void => {
-    const now = performance.now();
-    if (!force && now - lastLabelUpdate < 100) {
-      // Trailing call so the last camera position always gets a placement.
-      clearTimeout(labelTimer);
-      labelTimer = window.setTimeout(() => updateConceptLabels(true), 110);
-      return;
-    }
-    lastLabelUpdate = now;
-    camera.updateMatrixWorld();
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const pxPerUnitAt = (d: number): number => h / (2 * d * Math.tan((camera.fov * Math.PI) / 360));
-    const c = centre();
-    type Cand = { n: N3; pri: number; x: number; y: number; rpx: number; must: boolean };
-    const cands: Cand[] = [];
-    for (const n of nodes3) {
-      const lab = n.__label;
-      if (!lab) continue;
-      lab.element.classList.toggle('is-filtered', !nodeVisible(n));
-      if (!nodeVisible(n)) continue;
-      const k = kindOf(n);
-      const hi = !!c && hiNodes.has(n.id);
-      tmpV.set(n.fx, n.fy, n.fz);
-      const d = tmpV.distanceTo(camera.position);
-      tmpV.project(camera);
-      const rpx = sphereR(n) * pxPerUnitAt(Math.max(1, d));
-      const onScreen = tmpV.z < 1 && Math.abs(tmpV.x) < 1.1 && Math.abs(tmpV.y) < 1.1;
-      const want = big(k) || hi || (n.t === 'concept' && rpx * 2 >= LABEL_MIN_PX) || (n.t !== 'concept' && rpx * 2 >= LABEL_MIN_PX * 2.5);
-      if (!want || !onScreen) {
-        lab.element.classList.add('is-hidden');
-        if (!big(k) && n.t !== 'concept') lab.visible = false;
-        continue;
-      }
-      const pri = (c && n.id === c.id ? 1e6 : 0) + (k === 'root' ? 5e5 : big(k) ? 4e5 : 0) + (hi ? 2e5 : 0) + (n.w ?? 0) - d * 0.01;
-      cands.push({ n, pri, x: ((tmpV.x + 1) / 2) * w, y: ((1 - tmpV.y) / 2) * h, rpx, must: big(k) || (!!c && n.id === c.id) });
-    }
-    cands.sort((p, q) => q.pri - p.pri);
-    const placed: ScreenRect[] = [];
-    for (const e of cands) {
-      const b = boxOf(e.n);
-      const top = e.y + e.rpx * 1.18 + 6;
-      const r = { x0: e.x - b.w / 2, y0: top, x1: e.x + b.w / 2, y1: top + b.h };
-      const hit = placed.some((p) => r.x0 < p.x1 && r.x1 > p.x0 && r.y0 < p.y1 && r.y1 > p.y0);
-      const show = e.must || !hit;
-      if (show) placed.push(r);
-      const lab = e.n.__label!;
-      if (show) lab.visible = true;
-      lab.element.classList.toggle('is-hidden', !show);
+  /** Root and topic labels: full in front of the graph centre, fading out over one graph radius behind it. */
+  const fadeLabels = (): void => {
+    const dc = camera.position.distanceTo(ctrl.target);
+    for (const [n, lab] of labelOf) {
+      const d = camera.position.distanceTo(pv.set(n.x, n.y, n.z));
+      const o = introK < 1 ? 0 : clamp01(1 - (d - dc) / (graphR * 0.85));
+      const s = (Math.round(o * 20) / 20).toString();
+      if (lab.element.style.opacity !== s) lab.element.style.opacity = s;
     }
   };
-  ctrl.addEventListener('change', () => updateConceptLabels());
 
-  const levelFor = (n: GNode): Level => (isRootNode(n) ? 0 : n.t === 'topic' ? 1 : 2);
+  const levelFor = (n: GNode): Level => (n.root ? 0 : n.t === 'topic' ? 1 : 2);
 
-  /** Fly the camera to `n` (from the current side, so it feels like moving through the graph), focus it and open the panel. */
+  /** Fly the camera to `n` from the current side (so it feels like moving through the cloud), focus it and open the panel. */
   const flyToNode = (g: GNode, _level?: Level): void => {
     const n = n3ById.get(g.id);
     if (!n) return;
     focus = n.id;
+    hover = null;
+    hideTip();
     panel.show(g);
     refreshHighlight();
-    const r = sphereR(n);
     const home = homeDistance();
-    const dist = isRootNode(n) ? home * 0.6 : n.t === 'topic' ? Math.max(r * 14, home * 0.36) : n.t === 'concept' ? Math.max(r * 18, home * 0.2) : Math.max(120, home * 0.12);
+    const dist = n.root ? home * 0.72 : n.t === 'topic' ? Math.max(n.rad * 11, home * 0.3) : n.t === 'concept' ? Math.max(170, n.rad * 16) : 120;
     const cp = camera.position;
-    let dx = cp.x - n.fx;
-    let dy = cp.y - n.fy;
-    let dz = cp.z - n.fz;
+    let dx = cp.x - n.x;
+    let dy = cp.y - n.y;
+    let dz = cp.z - n.z;
     const len = Math.hypot(dx, dy, dz) || 1;
     dx /= len;
     dy /= len;
@@ -618,17 +730,17 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     const h = window.innerHeight;
     const perPx = (2 * dist * Math.tan((camera.fov * Math.PI) / 360)) / h;
     const pe = panel.element;
-    const right = { x: camera.matrixWorld.elements[0], y: camera.matrixWorld.elements[1], z: camera.matrixWorld.elements[2] };
-    const up = { x: camera.matrixWorld.elements[4], y: camera.matrixWorld.elements[5], z: camera.matrixWorld.elements[6] };
+    camera.updateMatrixWorld();
+    const e = camera.matrixWorld.elements;
     const sx = w >= NARROW ? ((pe.offsetWidth || 360) / 2 + 8) * perPx : 0;
     const sy = w >= NARROW ? 0 : -((pe.offsetHeight || h * 0.45) / 2) * perPx;
-    const off = { x: right.x * sx + up.x * sy, y: right.y * sx + up.y * sy, z: right.z * sx + up.z * sy };
-    const look = { x: n.fx + off.x, y: n.fy + off.y, z: n.fz + off.z };
-    const pos = { x: n.fx + dx * dist + off.x, y: n.fy + dy * dist + off.y, z: n.fz + dz * dist + off.z };
+    const off = { x: e[0] * sx + e[4] * sy, y: e[1] * sx + e[5] * sy, z: e[2] * sx + e[6] * sy };
+    const look = { x: n.x + off.x, y: n.y + off.y, z: n.z + off.z };
+    const pos = { x: n.x + dx * dist + off.x, y: n.y + dy * dist + off.y, z: n.z + dz * dist + off.z };
     const ms = reduced() ? 0 : FLY_MS;
-    stopRotate();
+    stopDrift();
     fg.cameraPosition(pos, look, ms);
-    busy(ms + 200);
+    busy(ms + 300);
   };
 
   const clearFocus = (): void => {
@@ -645,7 +757,8 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     showEntities = filters.entities;
     rels = new Set(ALL_RELS.map((_, i) => i).filter((i) => filters.rels.has(ALL_RELS[i])));
     if (focus !== undefined && !visible.has(focus)) clearFocus();
-    fg.nodeVisibility((n: object) => nodeVisible(n as N3)).linkVisibility((l: object) => linkVisible(l as L3));
+    fg.nodeVisibility((n: object) => nodeVisible(n as N3));
+    syncLinks();
     refreshHighlight();
   };
 
@@ -882,14 +995,23 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     input?.addEventListener('change', readFiltersFromUI);
   }
 
-  // --------------------------------------------------- pointer + clicks
+  // --------------------------------------------------- pointer + clicks + drag
 
+  let dragging: N3 | null = null;
+  let engineOn = false;
+  let coolFrom = 0;
+  let positionsDirty = true;
   fg.onNodeHover((obj: object | null) => {
-    const n = (obj as N3 | null) ?? null;
-    if (n === hover) return;
+    let n = (obj as N3 | null) ?? null;
+    if (n && !nodeVisible(n)) n = null;
+    if (n === hover || dragging) return;
     hover = n;
+    if (n) stopDrift();
     host.style.cursor = n ? 'pointer' : '';
+    if (n && ptrType !== 'touch') showTip(n);
+    else hideTip();
     refreshHighlight();
+    if (n) busy(HOVER_FLOW_MS);
   });
   // Clicks pick at the pointer position themselves: 3d-force-graph reports the node its last (throttled, per-frame)
   // hover raycast found, which is stale for a tap, or for the first click after the loop was paused for idle.
@@ -900,9 +1022,14 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     camera.updateMatrixWorld();
     raycaster.setFromCamera(ndc, camera);
     const meshes: Object3D[] = [];
-    for (const n of nodes3) if (n.__mesh && nodeVisible(n)) meshes.push(n.__mesh);
+    const owner = new Map<Object3D, N3>();
+    for (const n of nodes3) {
+      if (!n.__proxy || !nodeVisible(n)) continue;
+      meshes.push(n.__proxy);
+      owner.set(n.__proxy, n);
+    }
     const hit = raycaster.intersectObjects(meshes, false)[0];
-    return hit ? nodes3.find((n) => n.__mesh === hit.object) ?? null : null;
+    return hit ? owner.get(hit.object) ?? null : null;
   };
   const onPick = (ev: MouseEvent | undefined, fallback: N3 | null): void => {
     const n = ev ? pickAt(ev) : fallback;
@@ -912,19 +1039,88 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   fg.onNodeClick((obj: object, ev: MouseEvent) => onPick(ev, obj as N3));
   fg.onBackgroundClick((ev: MouseEvent) => onPick(ev, null));
 
+  // Drag: hold `heat` while dragging, then let it decay over COOL_MS and stop the engine (cooldownTime).
+  fg.onNodeDrag((obj: object) => {
+    if (!dragging) {
+      dragging = obj as N3;
+      hideTip();
+      stopDrift();
+    }
+    heat = DRAG_HEAT;
+    engineOn = true;
+    fg.cooldownTicks(Infinity).cooldownTime(1e9);
+    wake();
+  })
+    .onNodeDragEnd(() => {
+      dragging = null;
+      coolFrom = performance.now();
+      fg.cooldownTime(COOL_MS);
+      wake();
+    })
+    .onEngineTick(() => {
+      if (!dragging && coolFrom) heat = DRAG_HEAT * (1 - clamp01((performance.now() - coolFrom) / COOL_MS)) ** 2;
+      positionsDirty = true;
+    })
+    .onEngineStop(() => {
+      if (dragging) return;
+      engineOn = false;
+      heat = 0;
+      coolFrom = 0;
+      for (const n of nodes3) n.vx = n.vy = n.vz = 0;
+      fg.cooldownTicks(0);
+      positionsDirty = true;
+      scheduleIdle();
+    });
+
   // ------------------------------------------- idle pause (hard requirement)
 
   let running = true;
-  let rotating = false;
   let busyUntil = 0;
   let idleTimer = 0;
-  let rotateStopTimer = 0;
   let frames = 0;
   let firstFrameAt = 0;
+  let introStart = 0;
+  let drifting = false;
+  let driftUntil = 0;
+  let lastT = 0;
+  const animating = (): boolean => engineOn || !!dragging || introStart > 0 || drifting;
+
+  /** Per-frame work, run just before each render: intro tween, drift, instance/link sync, flowing dots, label fade. */
+  const beforeRender = (): void => {
+    const now = performance.now();
+    const dt = lastT ? Math.min(64, now - lastT) : 16;
+    lastT = now;
+    if (introStart > 0) {
+      const k = clamp01((now - introStart) / INTRO_MS);
+      introK = INTRO_FROM + (1 - INTRO_FROM) * easeOutCubic(k);
+      positionsDirty = true;
+      if (k >= 1) {
+        introStart = 0;
+        introK = 1;
+        startDrift();
+      }
+    }
+    if (drifting) {
+      if (now > driftUntil) stopDrift();
+      else {
+        const t = ctrl.target;
+        camera.position.sub(t).applyAxisAngle(camera.up, DRIFT_RAD_PER_MS * dt).add(t);
+        camera.lookAt(t);
+      }
+    }
+    if (positionsDirty || engineOn) {
+      positionsDirty = false;
+      syncNodes();
+      syncLinks();
+    }
+    if (hiList.length > 0) syncHi(now);
+    fadeLabels();
+  };
   const rr = renderer.render.bind(renderer);
   renderer.render = (s, c) => {
     frames++;
     if (!firstFrameAt) firstFrameAt = performance.now();
+    beforeRender();
     rr(s, c);
   };
 
@@ -932,6 +1128,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     if (!running) return;
     fg.pauseAnimation();
     running = false;
+    lastT = 0;
     root.dataset.paused = '';
   };
   const resume = (): void => {
@@ -940,60 +1137,54 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     running = true;
     delete root.dataset.paused;
   };
-  const stopRotate = (): void => {
-    clearTimeout(rotateStopTimer);
-    if (!rotating) return;
-    rotating = false;
-    ctrl.autoRotate = false;
-  };
-  const startRotate = (): void => {
-    if (reduced() || document.hidden || panel.isOpen || focus !== undefined || hover) return;
-    rotating = true;
-    ctrl.autoRotate = true;
-    resume();
-    clearTimeout(rotateStopTimer);
-    rotateStopTimer = window.setTimeout(() => {
-      stopRotate();
-      scheduleIdle();
-    }, AUTO_ROTATE_MS);
-  };
-  /** Pause once idle: no input for IDLE_MS, no camera tween in flight, no auto-rotate. */
-  const scheduleIdle = (): void => {
+  /** Pause once idle: no input for IDLE_MS, no tween in flight, nothing animating. */
+  function scheduleIdle(): void {
     clearTimeout(idleTimer);
     const wait = Math.max(IDLE_MS, busyUntil - performance.now());
     idleTimer = window.setTimeout(() => {
-      if (rotating) return;
-      if (performance.now() < busyUntil) return scheduleIdle();
+      if (animating() || performance.now() < busyUntil) return scheduleIdle();
       pause();
     }, wait);
-  };
-  const busy = (ms: number): void => {
+  }
+  function busy(ms: number): void {
     busyUntil = Math.max(busyUntil, performance.now() + ms);
     resume();
     scheduleIdle();
-  };
-  /**
-   * Any input: stop auto-rotate for good, run the loop, and re-arm the idle pause. Auto-rotate only plays once after
-   * load; restarting it after the user has interacted would keep the GPU busy on a page they've left alone.
-   */
+  }
+  function startDrift(): void {
+    if (reduced() || document.hidden || focus !== undefined || hover) return;
+    drifting = true;
+    driftUntil = performance.now() + DRIFT_MS;
+  }
+  function stopDrift(): void {
+    drifting = false;
+  }
+  /** Any input: stop the drift for good, run the loop, and re-arm the idle pause. */
   function wake(): void {
-    stopRotate();
     resume();
     scheduleIdle();
   }
+  const onInput = (): void => {
+    stopDrift();
+    wake();
+  };
 
-  for (const type of ['pointerdown', 'pointermove', 'wheel', 'touchstart'] as const) {
-    host.addEventListener(type, wake, { passive: true, capture: true });
+  for (const type of ['pointerdown', 'wheel', 'touchstart'] as const) {
+    host.addEventListener(type, onInput, { passive: true, capture: true });
   }
-  window.addEventListener('keydown', wake);
+  host.addEventListener('pointermove', wake, { passive: true, capture: true });
+  ctrl.addEventListener('change', () => {
+    if (running) scheduleIdle();
+  });
+  window.addEventListener('keydown', onInput);
   window.addEventListener('resize', () => {
     fg.width(window.innerWidth).height(window.innerHeight);
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    ctrl.handleResize();
     wake();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      stopRotate();
       clearTimeout(idleTimer);
       pause();
     } else {
@@ -1001,36 +1192,48 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     }
   });
   onTheme = (): void => {
-    paintMaterials();
+    paintColors();
+    paintLinks();
     refreshHighlight();
   };
   reducedMq?.addEventListener('change', () => {
-    if (reduced()) stopRotate();
+    if (reduced()) {
+      stopDrift();
+      introStart = 0;
+      introK = 1;
+      positionsDirty = true;
+    }
     refreshHighlight();
   });
 
-  // Start: a gentle auto-rotate on load (unless reduced motion), which pauses itself after AUTO_ROTATE_MS.
-  updateConceptLabels(true);
+  // Start: paint, then the intro (compact cluster → final positions), then a short drift, then the loop pauses itself.
+  paintLinks();
+  refreshHighlight();
   if (reduced()) scheduleIdle();
-  else startRotate();
+  else introStart = performance.now();
 
   // Debug hook for the spike's measurements (Playwright reads it).
+  const project = (n: N3): [number, number, number] => {
+    const v = new Vector3(n.x, n.y, n.z).project(camera);
+    return [((v.x + 1) / 2) * window.innerWidth, ((1 - v.y) / 2) * window.innerHeight, v.z];
+  };
   (root as HTMLElement & { graphDebug?: unknown }).graphDebug = {
     frames: () => frames,
     firstFrameAt: () => firstFrameAt,
     running: () => running,
-    rotating: () => rotating,
-    /** An on-screen concept near the middle of the area the panel leaves free (for the hover screenshot). */
-    conceptNear: () => {
+    animating: () => animating(),
+    engineOn: () => engineOn,
+    count: () => nodes3.length,
+    positions: () => nodes3.map((n) => [n.x, n.y, n.z]),
+    /** The visible on-screen node of type `t` nearest the middle of the area the panel leaves free, in front of the centre. */
+    nodeNear: (t: string) => {
       const w = panel.isOpen && window.innerWidth >= NARROW ? window.innerWidth - panel.element.offsetWidth - 16 : window.innerWidth;
       const h = panel.isOpen && window.innerWidth < NARROW ? window.innerHeight - panel.element.offsetHeight : window.innerHeight;
       let best: [number, PageId] | null = null;
       for (const n of nodes3) {
-        if (n.t !== 'concept' || n.id === focus) continue;
-        const v = new Vector3(n.fx, n.fy, n.fz).project(camera);
-        const x = ((v.x + 1) / 2) * window.innerWidth;
-        const y = ((1 - v.y) / 2) * window.innerHeight;
-        if (v.z > 1 || x < 20 || x > w - 20 || y < 80 || y > h - 20) continue;
+        if (n.t !== t || n.root || n.id === focus || !nodeVisible(n)) continue;
+        const [x, y, z] = project(n);
+        if (z > 1 || x < 30 || x > w - 30 || y < 90 || y > h - 30) continue;
         const d = Math.hypot(x - w / 2, y - h / 2);
         if (!best || d < best[0]) best = [d, n.id];
       }
@@ -1038,9 +1241,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     },
     screenOf: (id: PageId) => {
       const n = n3ById.get(id);
-      if (!n) return null;
-      const v = new (camera.position.constructor as typeof import('three').Vector3)(n.fx, n.fy, n.fz).project(camera);
-      return [((v.x + 1) / 2) * window.innerWidth, ((1 - v.y) / 2) * window.innerHeight];
+      return n ? project(n).slice(0, 2) : null;
     },
   };
   root.dataset.ready = '';

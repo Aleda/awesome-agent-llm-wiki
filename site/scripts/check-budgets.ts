@@ -20,13 +20,16 @@ import * as esbuild from 'esbuild';
 export const BUDGETS = {
   hovercard: 10 * 1024,
   graph: 80 * 1024,
+  /** SPIKE (graph-3d v2, user-approved): the lazy-loaded 3D homepage graph chunk. */
+  graph3d: 300 * 1024,
   graphData: 150 * 1024,
 } as const;
 
 /** Entries measured against `BUDGETS.hovercard` / `BUDGETS.graph`, relative to `site/`. */
-const ENTRIES: { name: 'hovercard' | 'graph'; entry: string }[] = [
+const ENTRIES: { name: 'hovercard' | 'graph' | 'graph3d'; entry: string }[] = [
   { name: 'hovercard', entry: 'src/scripts/hovercard.ts' },
   { name: 'graph', entry: 'src/graph/main.ts' },
+  { name: 'graph3d', entry: 'src/graph/main3d.ts' },
 ];
 
 /**
@@ -41,6 +44,8 @@ async function bundleEntry(entry: string): Promise<{ text: string; gzipSize: num
     minify: true,
     format: 'esm',
     write: false,
+    // Same alias as astro.config.mjs: three's WebGPU renderer is never used, keep it out (SPIKE graph-3d).
+    alias: { 'three/webgpu': './src/graph/webgpu-stub.ts' },
   });
   const text = result.outputFiles[0].text;
   return { text, gzipSize: gzipSync(text).length };
@@ -94,6 +99,8 @@ export async function checkBudgets(distDir: string): Promise<BudgetResult[]> {
   for (const { name, entry } of ENTRIES) {
     const { text, gzipSize } = await bundleEntry(entry);
     if (name === 'graph') assertGraphBundleClean(text);
+    // The 3D chunk legitimately contains d3-force-3d's forceSimulation (3d-force-graph's engine); only zod must stay out.
+    if (name === 'graph3d' && /\bzod\b/.test(text)) throw new Error('graph3d bundle regression: contains "zod"');
     const limit = BUDGETS[name];
     results.push({ name, size: gzipSize, limit, ok: gzipSize <= limit });
   }

@@ -4,11 +4,10 @@
   "type": "module",
   "scripts": {
     "prepare-content": "tsx scripts/prepare.ts",
-    "build": "npm run prepare-content && astro build",
+    "build": "npm run prepare-content && astro build && tsx scripts/check-budgets.ts dist",
     "dev": "npm run prepare-content && astro dev",
     "test": "vitest run",
-    "e2e": "playwright test",
-    "build:budgets": "npm run prepare-content && astro build && tsx scripts/check-budgets.ts dist"
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@astrojs/markdown-remark": "^7.3.0",
@@ -33,6 +32,7 @@
     "@types/d3-quadtree": "^1.0.6",
     "@types/d3-random": "^3.0.4",
     "@types/three": "0.187.0",
+    "d3-force-3d": "3.0.6",
     "esbuild": "^0.28.2",
     "happy-dom": "^15.0.0",
     "rehype-stringify": "^10.0.1",

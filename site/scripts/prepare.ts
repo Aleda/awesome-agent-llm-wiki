@@ -40,6 +40,7 @@ import {
 import { toRoute } from '../src/lib/routes';
 import { parseTranscriptAnchors, parseAnchorsMd } from '../src/lib/anchors';
 import { buildGraph } from '../src/graph/build';
+import { layout3d, withPositions3d, type Pos3 } from '../src/graph/layout3d';
 
 /**
  * Resolve `candidate` (relative or absolute) against `base` and assert the
@@ -463,6 +464,31 @@ export async function prepare(opts: PrepareOptions): Promise<void> {
   await fs.mkdir(path.dirname(graphPath), { recursive: true });
   await fs.writeFile(graphPath, JSON.stringify(graph), 'utf8');
   await writePositions(positionsPath, graph);
+
+  // SPIKE (graph-3d v2): build-time 3D layout, its own committed positions file next to the 2D one.
+  const positions3dPath = path.join(path.dirname(positionsPath), 'graph-positions-3d.json');
+  const prev3d = (await readPrevPositions(positions3dPath)) as unknown as Record<PageId, Pos3>;
+  const pos3d = layout3d(graph, prev3d);
+  await fs.writeFile(path.join(siteDir, 'public/data/graph-3d.json'), JSON.stringify(withPositions3d(graph, pos3d)), 'utf8');
+  await writeJsonIfChanged(positions3dPath, pos3d);
+}
+
+/** `public/data/graph-synth-2000.json`: `synthIndex(2000)` through the real graph build and its own 3D layout. */
+async function writeSynth3d(siteDir: string): Promise<void> {
+  const { synthIndex } = await import('../tests/helpers/synth');
+  const g = buildGraph(synthIndex(2000), {});
+  const out = withPositions3d(g, layout3d(g, {}));
+  await fs.writeFile(path.join(siteDir, 'public/data/graph-synth-2000.json'), JSON.stringify(out), 'utf8');
+}
+
+/** Pretty-print `{ id: [x, y, z] }` one entry per line (keys already sorted); leave an identical file untouched. */
+async function writeJsonIfChanged(file: string, pos: Record<PageId, Pos3>): Promise<void> {
+  const lines = Object.keys(pos).map((id) => `  ${JSON.stringify(id)}: ${JSON.stringify(pos[id])}`);
+  const text = `{\n${lines.join(',\n')}\n}\n`;
+  const existing = await fs.readFile(file, 'utf8').catch(() => undefined);
+  if (existing === text) return;
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, text, 'utf8');
 }
 
 /**
@@ -490,6 +516,8 @@ async function main(): Promise<void> {
   const positionsPath = defaultPositionsPath(siteDir, process.env.CONTENT_ROOT);
   try {
     await prepare({ root, siteDir, positionsPath });
+    // SPIKE (graph-3d v2): the `?synth=2000` scale demo. Build output only (public/data is not committed); CLI only, so tests stay fast.
+    if (process.env.GRAPH_SYNTH !== '0') await writeSynth3d(siteDir);
   } catch (error) {
     if (error instanceof ContentError) {
       for (const line of error.errors) {
