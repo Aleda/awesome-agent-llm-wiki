@@ -1,0 +1,165 @@
+# Ingest plan: Bilibili collection「Agent 上下文、记忆与知识检索」(agent-deep-research)
+
+Collection: https://space.bilibili.com/581897590/lists?sid=8080988 (uploader
+「Agent智能体深度研究院」, channel slug `agent-deep-research`). 21 videos total;
+BV1wd1wzkEU6 (CLM, Meta, ICLR27) was already ingested before this run. This
+doc covers Phase 0 for the remaining 20 videos: fetch + transcribe + find each
+video's explained paper/blog. No wiki pages were written in Phase 0.
+
+All 20 videos used `--transcribe` via mlx-whisper (large-v3-turbo); none had
+usable Bilibili CC subtitles.
+
+## Table: video → transcript → explained source → status
+
+| # | BV | transcript path | explained source | fetch status |
+|---|----|------------------|-------------------|---------------|
+| 1 | BV1hn5E6kEdW | `sources/videos/agent-deep-research/20260510-BV1hn5E6kEdW/transcript.md` | arXiv [2603.27490](https://arxiv.org/abs/2603.27490) (AgentSwing) | ok |
+| 2 | BV1T7LE6BERV | `sources/videos/agent-deep-research/20260517-BV1T7LE6BERV/transcript.md` | arXiv [2505.19549](https://arxiv.org/abs/2505.19549) (MemGAS) | ok |
+| 3 | BV1WuLH66EHg | `sources/videos/agent-deep-research/20260518-BV1WuLH66EHg/transcript.md` | arXiv [2603.09250](https://arxiv.org/abs/2603.09250) (RF-Mem) | ok |
+| 4 | BV1EnLH6AEz5 | `sources/videos/agent-deep-research/20260519-BV1EnLH6AEz5/transcript.md` | arXiv [2605.00702](https://arxiv.org/abs/2605.00702) (MemCoE) | ok |
+| 5 | BV1VhLH6xEjy | `sources/videos/agent-deep-research/20260520-BV1VhLH6xEjy/transcript.md` | arXiv [2511.18423](https://arxiv.org/abs/2511.18423) (GAM) | ok |
+| 6 | BV1dfGh6jE2j | `sources/videos/agent-deep-research/20260522-BV1dfGh6jE2j/transcript.md` | arXiv [2510.18866](https://arxiv.org/abs/2510.18866) (LightMem) | ok |
+| 7 | BV1rQEB6oEpe | `sources/videos/agent-deep-research/20260611-BV1rQEB6oEpe/transcript.md` | blog `sources/blogs/openai/20260604-dreaming-better-memory-for-a-more-helpful-chatgpt` (OpenAI, "Dreaming: better memory for a more helpful ChatGPT") | ok |
+| 8 | BV1QBgi6EEeV | `sources/videos/agent-deep-research/20260724-BV1QBgi6EEeV/transcript.md` | arXiv [2602.02486](https://arxiv.org/abs/2602.02486) (RE-TRAC) | ok |
+| 9 | BV1Ty3764E59 | `sources/videos/agent-deep-research/20260726-BV1Ty3764E59/transcript.md` | arXiv [2603.03296](https://arxiv.org/abs/2603.03296) (PlugMem) | ok |
+| 10 | BV1QEgx6HEyF | `sources/videos/agent-deep-research/20260723-BV1QEgx6HEyF/transcript.md` | arXiv [2510.18297](https://arxiv.org/abs/2510.18297) (MedRGAG) | ok |
+| 11 | BV1yM3b6SEx8 | `sources/videos/agent-deep-research/20260730-BV1yM3b6SEx8/transcript.md` | arXiv [2603.03292](https://arxiv.org/abs/2603.03292) (MA-RAG) | ok |
+| 12 | BV1GbGg67Enx | `sources/videos/agent-deep-research/20260801-BV1GbGg67Enx/transcript.md` | arXiv [2412.15529](https://arxiv.org/abs/2412.15529) (XRAG) | ok |
+| 13 | BV1cVtn6AEZ3 | `sources/videos/agent-deep-research/20260902-BV1cVtn6AEZ3/transcript.md` | arXiv [2608.26263](https://arxiv.org/abs/2608.26263) (SKILL.state) | ok (see note) |
+| 14 | BV19Btf6bEUa | `sources/videos/agent-deep-research/20260904-BV19Btf6bEUa/transcript.md` | arXiv [2606.17016](https://arxiv.org/abs/2606.17016) (TokenPilot) | ok |
+| 15 | BV1vuY36rED6 | `sources/videos/agent-deep-research/20260911-BV1vuY36rED6/transcript.md` | arXiv [2503.17933](https://arxiv.org/abs/2503.17933) (ExpRAG) | ok (see note) |
+| 16 | BV1A5Yy67ETE | `sources/videos/agent-deep-research/20260914-BV1A5Yy67ETE/transcript.md` | arXiv [2608.29678](https://arxiv.org/abs/2608.29678) (MAGE) | ok |
+| 17 | BV1xcxb6xEDZ | `sources/videos/agent-deep-research/20261101-BV1xcxb6xEDZ/transcript.md` | arXiv [2610.08388](https://arxiv.org/abs/2610.08388) (FoG) | ok |
+| 18 | BV1KoW16NEBf | `sources/videos/agent-deep-research/20261111-BV1KoW16NEBf/transcript.md` | blog `sources/blogs/anthropic/20261106-the-components-of-agent-memory` (Anthropic, "The components of agent memory") | ok |
+| 19 | BV1GXsW6HEDP | `sources/videos/agent-deep-research/20261118-BV1GXsW6HEDP/transcript.md` | arXiv [2611.07554](https://arxiv.org/abs/2611.07554) (The Memory Trap) | ok (see note) |
+| 20 | BV1s3sP6UEe7 | `sources/videos/agent-deep-research/20261116-BV1s3sP6UEe7/transcript.md` | arXiv [2611.05306](https://arxiv.org/abs/2611.05306) ("You don't need long context") — already in `sources/papers/2611.05306`, reused | ok |
+
+No video lacked an identifiable explained source. No fetch needed a code
+change or Bilibili login.
+
+## Notes / things to verify in Phase 1
+
+- **#13 SKILL.state (video BV1cVtn6AEZ3):** video title says "谷歌爆火论文"
+  (viral Google paper). arXiv metadata for 2608.26263 lists independent
+  authors (Sanket Badhe, Priyanka Tiwari, Jonghyun Chung) with no visible
+  Google affiliation in the fetched metadata. Check the paper's full text /
+  acknowledgments in `.cache/papers/2608.26263/` before writing `by:` — don't
+  default to `{ entity: google, role: org }` on the video's say-so alone.
+- **#15 ExpRAG (video BV1vuY36rED6):** video calls it an ACL26 paper; the
+  arXiv preprint (2503.17933, submitted 2025-03, revised 2025-05) does not
+  itself state ACL 2026 acceptance, and the video description points to an
+  ACL Anthology URL (`2026.acl-long.1073`) separately from the arXiv id used
+  for full-text fetch. Phase 1 should confirm venue from the paper itself
+  (or the Anthology page) before filling `venue:`.
+- **#19 The Memory Trap (video BV1GXsW6HEDP):** video title attributes this
+  to Anthropic ("Anthropic论文"), but arXiv 2611.07554's author list (Kaiqu
+  Liang, Jaime Fernández Fisac, Thomas L. Griffiths, Andrew Lampinen) shows
+  no Anthropic affiliation in the fetched metadata — the paper evaluates
+  Claude models among others but isn't an Anthropic publication. Phase 1
+  `by:` should reflect the actual authors/affiliations, not the video's
+  framing; worth a note in the video page's "讲者的增量与偏差" section.
+- **#20** reuses the pre-existing `sources/papers/2611.05306` (fetched before
+  this ingest, for BV1wd1wzkEU6's sibling topic) rather than re-fetching.
+
+## Proposed batches for Phase 1
+
+Grouped by theme, 3–4 videos per batch, sequential (one agent per batch).
+Within "memory", ordered roughly by publication date / conceptual
+progression (granularity/retrieval → consolidation/editing → runtime
+synthesis → production system → failure mode). "Context management" and
+"RAG / retrieval" are kept separate since they map to different existing
+topics (`context` vs. a possible new `rag`/knowledge-retrieval topic — see
+below). The already-ingested BV1wd1wzkEU6 (CLM, Meta) is context management
+and can be treated as prior art for batch 1's "模型自管理上下文" thread.
+
+**Batch 1 — context management, test-time routing/compaction (4 videos)**
+1. BV1hn5E6kEdW — AgentSwing (阿里通义, lookahead-routed context branching)
+2. BV1cVtn6AEZ3 — SKILL.state (explicit execution state vs. appending history)
+3. BV19Btf6bEUa — TokenPilot (cache-friendly compaction, prefix stability)
+4. BV1s3sP6UEe7 — NVIDIA "You don't need long context" (on-demand re-reading, periodic reset)
+
+Candidate concepts: `model-managed-context` (extends/applies), a possible
+new concept for lookahead/branch-and-route context strategies (AgentSwing —
+check against `frequent-context-compaction` and `model-managed-context`
+first; it's neither a fixed rule nor model self-editing, may warrant its own
+page), `suffix-cache-reuse` (TokenPilot extends/supports), `prompt-compression`
+(TokenPilot, SKILL.state partially).
+
+**Batch 2 — memory granularity & retrieval routing (4 videos)**
+5. BV1T7LE6BERV — MemGAS (multi-granularity + entropy router)
+6. BV1WuLH66EHg — RF-Mem (familiarity-gated fast/slow retrieval)
+7. BV1yM3b6SEx8 — MA-RAG (candidate disagreement → retrieval queries)
+8. BV1QEgx6HEyF — MedRGAG (retrieve-then-generate-gap-fill for medical QA)
+
+Candidate concepts: likely new concept for "adaptive-granularity memory
+retrieval" or "retrieval routing by uncertainty" (MemGAS, RF-Mem share the
+core idea — check for dedupe between them first, they may be the *same*
+concept from two sources), possible new concept for "disagreement-triggered
+retrieval" (MA-RAG, MedRGAG share a similar gap-driven retrieval pattern —
+also check for overlap before creating two pages).
+
+**Batch 3 — memory consolidation & editing (4 videos)**
+9. BV1EnLH6AEz5 — MemCoE (two-stage: learn how to memorize, then what)
+10. BV1dfGh6jE2j — LightMem (three-stage sensory/short/long-term pipeline)
+11. BV1Ty3764E59 — PlugMem (propositional + prescriptive knowledge graph)
+12. BV1A5Yy67ETE — MAGE (multi-agent temporal hypergraph memory)
+
+Candidate concepts: `memory-consolidation` (all four likely extend/support
+this), `memory-notes` (PlugMem, MemCoE applicable), check whether MemCoE's
+RL-over-structured-edit-space and LightMem's three-stage pipeline are
+variants of the same "structured memory update" design space or distinct
+enough for separate concept pages.
+
+**Batch 4 — runtime-synthesized memory & production systems (4 videos)**
+13. BV1VhLH6xEjy — GAM (no upfront compression, deep-research-time synthesis)
+14. BV1rQEB6oEpe — OpenAI Dreaming blog (ChatGPT background memory consolidation)
+15. BV1KoW16NEBf — Anthropic "components of agent memory" blog (4-layer memory + Dreaming)
+16. BV1GXsW6HEDP — The Memory Trap (overgeneralization risk from stored notes)
+
+Candidate concepts: `memory-consolidation` (OpenAI/Anthropic Dreaming both
+extend this — note the *name* "Dreaming" is used independently by both
+OpenAI and Anthropic for similar but distinct designs; the two blog pages
+should both link here with distinguishing notes, not be merged), new
+concept likely needed for "runtime-synthesized memory" / "memory as live
+research" (GAM) as an alternative-to point-in-time consolidation, new
+concept for "memory overgeneralization risk" (Memory Trap, challenges
+`memory-notes` / `memory-consolidation`).
+
+**Batch 5 — RAG pipeline components & knowledge-graph retrieval (3 videos)**
+17. BV1QBgi6EEeV — RE-TRAC (recursive trajectory compression for deep search)
+18. BV1GbGg67Enx — XRAG (benchmarking RAG stage components, reranking ROI)
+19. BV1xcxb6xEDZ — FoG (multi-hop lookahead before pruning graph search branches)
+
+Candidate concepts: check whether a new topic `rag`（检索增强生成/知识检索）is
+warranted — XRAG, FoG, MedRGAG, MA-RAG, ExpRAG, PlugMem all sit closer to
+"retrieval-augmented reasoning" than to `context` or `memory` as currently
+scoped; the brief flags this as a likely gap. If created, this batch's
+concepts (RAG component benchmarking, lookahead graph pruning, trajectory
+compression across attempts) would attach there instead of `memory`/`context`.
+
+**Batch 6 — clinical RAG (1 video, small batch, can fold into batch 5 or run standalone)**
+20. BV1vuY36rED6 — ExpRAG (comparable-patient filtering + report retrieval)
+
+Candidate concepts: likely `applies`/`extends` under the same retrieval-gap
+concept as MedRGAG/MA-RAG if batches 5–6 share a concept; otherwise its own
+narrow "patient-level retrieval filtering" concept under a clinical-RAG
+angle. Given it's a single video, consider merging into batch 5 (making it
+4 videos) rather than running a standalone batch of 1.
+
+## New topic question for Phase 1
+
+CLAUDE.md says prefer existing topics (`context`, `memory`) and only add a
+new topic if a real research direction is missing. Batch 5/6's five videos
+(RE-TRAC, XRAG, FoG, MedRGAG, MA-RAG) plus ExpRAG are about retrieval
+mechanics for RAG/knowledge-grounded QA, not context-window management or
+cross-session memory per se. Phase 1 should decide whether to open a new
+`topics/rag.md` (检索增强生成 / 知识检索) or fold these into `memory` as a
+retrieval sub-thread — the brief suggests the former is likely warranted.
+
+## Next steps
+
+Phase 1 agents should re-skim each transcript/paper in full before writing
+(this doc's source/concept assignments are provisional, from description +
+abstract skimming only, not full reads) and run the dedupe check in
+CLAUDE.md's「概念页的建立与去重」against the existing concept list before
+creating any new concept page.
