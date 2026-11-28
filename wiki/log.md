@@ -59,3 +59,7 @@ type: raw
 2026-11-28 录入素材 · papers/202605-memcoe.md、papers/202510-lightmem.md、papers/202602-plugmem.md、papers/202608-mage.md、videos/20260519-agent-deep-research-memcoe.md、videos/20260522-agent-deep-research-lightmem.md、videos/20260726-agent-deep-research-plugmem.md、videos/20260914-agent-deep-research-mage.md
 2026-11-28 新建 · concepts/learned-memory-update.md、concepts/sleep-time-consolidation.md、concepts/knowledge-centric-memory.md、concepts/multi-agent-shared-memory.md
 2026-11-28 更新 · concepts/memory-consolidation.md、concepts/memory-notes.md、concepts/multi-granularity-memory.md、concepts/prompt-compression.md、topics/memory.md、glossary.md、index.md
+2026-11-28 更新 · papers/202606-tokenpilot.md、papers/202210-react.md、concepts/just-in-time-memory.md（修正 batch 1–2 评审小问题）
+2026-11-28 录入素材 · blogs/20260604-openai-dreaming.md、blogs/20261106-anthropic-components-of-agent-memory.md、papers/202611-memory-trap.md、videos/20260611-agent-deep-research-openai-dreaming.md、videos/20261111-agent-deep-research-claude-memory.md、videos/20261118-agent-deep-research-memory-trap.md
+2026-11-28 新建 · concepts/memory-overgeneralization.md、concepts/agent-maintained-wiki.md、entities/openai.md
+2026-11-28 更新 · concepts/sleep-time-consolidation.md、concepts/memory-notes.md、topics/memory.md、glossary.md、index.md

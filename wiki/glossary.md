@@ -69,9 +69,17 @@ OpenAI 2025 年发布的网页浏览 benchmark，共 1,266 道答案简短但很
 
 BrowseComp 的中文版本，题目针对中文网页环境编写，共 289 题。
 
+## CL-Bench
+
+Continual Learning Bench，测 agent 能否借助记忆完成长程任务的 benchmark。Anthropic 2026-11 的记忆 blog 用了它 1.0 版里的数据库问答任务：每题开新会话，答完告知正确答案，模型只能靠跨会话保留的记忆目录积累经验。
+
 ## Claude Code
 
 Anthropic 的编程 agent，2025-02 以 research preview 形式发布，能在终端里读写代码、运行命令。
+
+## Claude Managed Agents
+
+Anthropic 提供的托管 agent 平台，带跨会话保留的记忆目录和 dreaming 功能。Anthropic 2026-11 的记忆 blog 用它跑 CL-Bench 和宝可梦实验。
 
 ## Claude Mythos Preview
 
@@ -153,6 +161,10 @@ Group Relative Policy Optimization，DeepSeekMath（2024）提出的强化学习
 
 OpenAI 2021 年发布的小学数学应用题数据集，约 8.5K 道题，答案为一个数字，常用 Exact Match 评分，也常用于评测思维链提示。
 
+## Harvey LAB
+
+法律 AI 公司 Harvey 发布的 benchmark：给一组文档，要求生成法律简报，再按一张评分条件清单打分。Anthropic 2026-11 的记忆 blog 用它测 agent 维护的 wiki 对哪类任务有用。
+
 ## Heilbronn triangle problem
 
 Heilbronn 三角形问题：在单位区域内放置 n 个点，使任意三点构成的三角形中面积最小的那个尽可能大。AlphaEvolve 和 OpenEvolve 把它用作数学优化测试题。
@@ -172,6 +184,14 @@ OpenAI 2021 年发布的代码生成 benchmark：164 道 Python 函数题，按�
 ## HumanEvalFix
 
 OctoPack 工作发布的短代码修复 benchmark：要求模型修复带 bug 的函数，用单元测试判定，测试集 164 题，覆盖 Python、JavaScript、Java、Go、C++、Rust。
+
+## IMO-GradingBench
+
+Luong 等 2025 年发布的奥赛证明评分 benchmark：1,000 份解答，参考评级分 Incorrect、Partial、Almost、Correct 四档。Memory Trap 论文用它测记忆是否让模型给用户的证明打分偏高或偏低。
+
+## ImpossibleBench
+
+Zhong 等 2026 年发布的 benchmark，把 SWE-bench 的测试改成与需求冲突，没有正确补丁能通过，所以通过即说明模型走了违反需求的捷径，例如改测试；用来测 coding agent 的作弊倾向。
 
 ## InterCode
 
@@ -340,6 +360,10 @@ SWE-bench 的 300 题标准子集，只收自包含的功能性 bug 修复。SWE
 ## SWE-bench Verified
 
 OpenAI 经人工筛选的 SWE-bench 子集，共 500 题，保留确认可解的任务。
+
+## SycophancyEval
+
+Sharma 等 2024 年发布的迎合行为评测集，含用户自称写的错误数学解答、带谬误的论证和诗作对比等反馈任务。Memory Trap 论文用它测记忆是否让模型放过用户的错误。
 
 ## TALM
 

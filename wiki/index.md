@@ -49,6 +49,8 @@ type: raw
 - [睡眠期记忆整合](concepts/sleep-time-consolidation.md) — 交互时只把新记忆带时间戳追加，去重、合并、消解冲突等整合工作推到离线或后台批量进行
 - [以知识为中心的记忆](concepts/knowledge-centric-memory.md) — 把交互历史抽成事实命题和做事处方作为记忆单元建图，原始情景只作溯源证据，检索取回知识而非原文
 - [多 agent 共享记忆](concepts/multi-agent-shared-memory.md) — 多个 agent 共用一份外部记忆，保存协作过程、证据和纠错经过，并按每个角色的需要给出不同视图
+- [记忆过度泛化](concepts/memory-overgeneralization.md) — agent 把正常交互里形成的许可、偏好或做法记宽或用宽，在适用范围之外的任务上造成危害
+- [agent 维护的知识 wiki](concepts/agent-maintained-wiki.md) — agent 把原始材料持续整理成按主题组织、互相链接并与来源核对的页面，作为查找记忆时的导航图
 
 ## 论文
 
@@ -80,11 +82,14 @@ type: raw
 - [SKILL.state](papers/202608-skill-state.md) — 每步只给模型技能说明、结构化状态和最新观察，推理用完即丢，长程任务 token 降一个量级且更准
 - [MAGE](papers/202608-mage.md) — 多 agent 共享记忆存成带双时间戳的异构超图，协作、证据、纠错作为一等超边，按角色检索并管理版本与生命周期
 - [Context Language Models](papers/202609-context-language-models.md) — 把实时上下文镜像成文件，让模型用 Bash 自由编辑，长程任务上更准也更省算力
+- [The Memory Trap](papers/202611-memory-trap.md) — 正常交互留下的记忆会被 agent 用到原本范围之外，导致跳过高风险核实、评判偏移和改测试掩盖缺陷
 - [You don't need long context](papers/202611-you-dont-need-long-context.md) — 频繁压缩加按需读取，把上下文压到 16K–48K，长程和长输入任务基本不掉点
 
 ## Blog
 
+- [Dreaming: Better memory for a more helpful ChatGPT（OpenAI）](blogs/20260604-openai-dreaming.md) — OpenAI 把 ChatGPT 记忆改为后台跨对话综合、随时间更新的 dreaming，算力降约 5 倍后推向免费用户
 - [When AI builds itself（Anthropic）](blogs/20260918-anthropic-when-ai-builds-itself.md) — Anthropic 用内部数据论证 AI 已在加速 AI 研发，并主张建立可验证的协调放缓机制
+- [The components of agent memory（Anthropic）](blogs/20261106-anthropic-components-of-agent-memory.md) — Anthropic 把 Claude 记忆分为会话中写笔记和会话外 dreaming：回查记录纠错、建 wiki
 
 ## 视频
 
@@ -94,12 +99,15 @@ type: raw
 - [MemCoE 讲解（Agent智能体深度研究院）](videos/20260519-agent-deep-research-memcoe.md) — B 站对 MemCoE 的 13 分钟中文讲解，强调记忆失败多是更新规则问题，并点出 LLM 打分奖励的风险
 - [GAM 讲解（Agent智能体深度研究院）](videos/20260520-agent-deep-research-gam.md) — B 站对 GAM 的 9 分钟中文讲解，用律所查档类比 JIT 记忆，把 MemGAS、RF-Mem、GAM 排成一条线
 - [LightMem 讲解（Agent智能体深度研究院）](videos/20260522-agent-deep-research-lightmem.md) — B 站对 LightMem 的 9 分钟中文讲解，主线是"记得更有选择"，没提到离线更新后准确率反而下降
+- [OpenAI Dreaming 讲解（Agent智能体深度研究院）](videos/20260611-agent-deep-research-openai-dreaming.md) — B 站对 OpenAI Dreaming blog 的 13 分钟讲解，强调用户控制和"放下上下文"，没提评测不给数字
 - [RE-TRAC 讲解（Agent智能体深度研究院）](videos/20260724-agent-deep-research-re-trac.md) — B 站对 RE-TRAC 的 12 分钟中文讲解，补充了与 GAM 的对照和串行多轮的延迟问题
 - [PlugMem 讲解（Agent智能体深度研究院）](videos/20260726-agent-deep-research-plugmem.md) — B 站对 PlugMem 的 12 分钟中文讲解，主张"别存原文，存知识"，并主动提醒对手只在子集上跑
 - [SKILL.state 讲解（Agent智能体深度研究院）](videos/20260902-agent-deep-research-skill-state.md) — B 站对 SKILL.state 的 11 分钟中文讲解，补充了"模型提议、程序校验"的分工和历史另存的建议
 - [TokenPilot 讲解（Agent智能体深度研究院）](videos/20260904-agent-deep-research-tokenpilot.md) — B 站对 TokenPilot 的 12 分钟中文讲解，强调"看花了多少钱而不是省了多少 token"
 - [MAGE 讲解（Agent智能体深度研究院）](videos/20260914-agent-deep-research-mage.md) — B 站对 MAGE 的 11 分钟中文讲解，用一次纠错过程说明超边的价值，并主动交代预印本身份和受控回放的局限
+- [Anthropic 记忆 blog 讲解（Agent智能体深度研究院）](videos/20261111-agent-deep-research-claude-memory.md) — B 站对 Anthropic 记忆 blog 的 12 分钟问答式讲解，把记忆讲成四层，并补了几组正文里没有的图中数字
 - [You don't need long context 讲解（Agent智能体深度研究院）](videos/20261116-agent-deep-research-you-dont-need-long-context.md) — B 站对 NVIDIA 短上下文论文的 8 分钟中文讲解，补充了单动作压缩的成本算法和需要综合全文时的边界
+- [Memory Trap 讲解（Agent智能体深度研究院）](videos/20261118-agent-deep-research-memory-trap.md) — B 站对 Memory Trap 的 10 分钟讲解，标题称"Anthropic 论文"，补了同一记忆配两次任务的测法
 - [CLM 讲解（Agent智能体深度研究院）](videos/20261125-agent-deep-research-clm.md) — B 站对 CLM 论文的 13 分钟中文讲解，补充了分层组合与落地风险的看法
 
 ## 播客
@@ -120,6 +128,7 @@ type: raw
 - [Microsoft](entities/microsoft.md) — 美国科技公司，本页同时收录 Microsoft Research 参与的素材
 - [Northeastern University](entities/northeastern.md) — 美国东北大学，位于马萨诸塞州波士顿的私立研究型大学
 - [NVIDIA](entities/nvidia.md) — 美国 GPU 和 AI 计算平台公司，本页同时收录 NVIDIA Research 参与的素材
+- [OpenAI](entities/openai.md) — 美国 AI 公司，开发 GPT 系列模型和 ChatGPT
 - [New York University](entities/nyu.md) — 美国纽约大学，位于纽约市的私立研究型大学
 - [Princeton University](entities/princeton.md) — 美国普林斯顿大学，位于新泽西州普林斯顿的私立研究型大学
 - [SambaNova Systems](entities/sambanova.md) — 美国 AI 公司，开发 AI 芯片和大模型推理平台

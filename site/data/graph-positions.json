@@ -1,11 +1,23 @@
 {
+  "wiki/blogs/20260604-openai-dreaming": [
+    1037,
+    -94
+  ],
   "wiki/blogs/20260918-anthropic-when-ai-builds-itself": [
     143,
     967
   ],
+  "wiki/blogs/20261106-anthropic-components-of-agent-memory": [
+    434,
+    517
+  ],
   "wiki/concepts/agent-computer-interface": [
     -246,
     -91
+  ],
+  "wiki/concepts/agent-maintained-wiki": [
+    692,
+    295
   ],
   "wiki/concepts/ai-rd-uplift-measurement": [
     160,
@@ -67,6 +79,10 @@
     -9,
     -348
   ],
+  "wiki/concepts/memory-overgeneralization": [
+    549,
+    188
+  ],
   "wiki/concepts/memory-stream-reflection": [
     562,
     -17
@@ -113,7 +129,7 @@
   ],
   "wiki/concepts/sleep-time-consolidation": [
     1246,
-    -13
+    -14
   ],
   "wiki/concepts/streaming-task-evaluation": [
     -875,
@@ -144,8 +160,8 @@
     -827
   ],
   "wiki/entities/anthropic": [
-    126,
-    878
+    208,
+    641
   ],
   "wiki/entities/caltech": [
     -337,
@@ -191,13 +207,17 @@
     -98,
     358
   ],
+  "wiki/entities/openai": [
+    1120,
+    14
+  ],
   "wiki/entities/oxford": [
     -103,
     729
   ],
   "wiki/entities/princeton": [
-    -303,
-    -1
+    -181,
+    118
   ],
   "wiki/entities/sakana-ai": [
     -4,
@@ -347,6 +367,10 @@
     -74,
     -309
   ],
+  "wiki/papers/202611-memory-trap": [
+    176,
+    335
+  ],
   "wiki/papers/202611-you-dont-need-long-context": [
     -170,
     -489
@@ -399,6 +423,10 @@
     1185,
     -76
   ],
+  "wiki/videos/20260611-agent-deep-research-openai-dreaming": [
+    981,
+    -198
+  ],
   "wiki/videos/20260724-agent-deep-research-re-trac": [
     -165,
     -1128
@@ -419,9 +447,17 @@
     1158,
     93
   ],
+  "wiki/videos/20261111-agent-deep-research-claude-memory": [
+    545,
+    522
+  ],
   "wiki/videos/20261116-agent-deep-research-you-dont-need-long-context": [
     -207,
     -375
+  ],
+  "wiki/videos/20261118-agent-deep-research-memory-trap": [
+    286,
+    345
   ],
   "wiki/videos/20261125-agent-deep-research-clm": [
     -44,
