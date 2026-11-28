@@ -762,7 +762,9 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
       pv.set(n.x, n.y, n.z);
       const z = pv.dot(fwd);
       const pad = n.rad + 10;
-      d = Math.max(d, z + (Math.abs(pv.dot(right)) + pad) / (th * 0.9), z + (Math.abs(pv.dot(up)) + pad) / (tv * 0.8));
+      // Root/topic labels stick out sideways past their spheres; portrait screens have the least room for them.
+      const sideFit = n.root || n.t === 'topic' ? (landscape() ? 0.82 : 0.6) : 0.9;
+      d = Math.max(d, z + (Math.abs(pv.dot(right)) + pad) / (th * sideFit), z + (Math.abs(pv.dot(up)) + pad) / (tv * 0.8));
     }
     return Math.max(d, 200);
   };
@@ -1373,8 +1375,15 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     host.addEventListener(type, onInput, { passive: true, capture: true });
   }
   host.addEventListener('pointermove', wake, { passive: true, capture: true });
+  // Trackball damping decays geometrically and keeps firing 'change' for a long time with sub-pixel motion; only a
+  // visible camera move (≥ ~0.03°, or a zoom step) counts as activity for the idle pause.
+  const lastCam = { p: camera.position.clone(), q: camera.quaternion.clone() };
   ctrl.addEventListener('change', () => {
-    if (running) scheduleIdle();
+    if (!running) return;
+    const moved = camera.position.distanceTo(lastCam.p) > graphR * 2e-4 || camera.quaternion.angleTo(lastCam.q) > 5e-4;
+    lastCam.p.copy(camera.position);
+    lastCam.q.copy(camera.quaternion);
+    if (moved) scheduleIdle();
   });
   window.addEventListener('keydown', onInput);
   window.addEventListener('resize', () => {
