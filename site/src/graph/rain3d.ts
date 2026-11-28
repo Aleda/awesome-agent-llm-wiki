@@ -16,15 +16,15 @@
  * - Same scale: the demo sizes its canvas in CSS pixels (`canvas.width = rect.width`, no DPR), and every
  *   size option (drops 60–100 px, droplets 10–30 px, gravity 2400 px/s²) is in canvas pixels, so the
  *   rain canvas here is CSS-pixel sized too. A DPR-2 canvas would halve every drop.
- * - Same clock: the library's loop advances the simulation by a fixed dt of 0.03 per frame; this loop
- *   does exactly the same (it only adds the background refresh and an on/off switch).
+ * - Same loop: the rain is driven by the library's own `fx.start()` / `fx.stop()`. Our separate rAF loop
+ *   only snapshots the graph and calls the public `fx.setBackground()`.
+ * The package is used as installed from npm (`raindrop-fx@1.0.8`, exact pin); nothing is copied or patched.
  * - Same opacity: the library always paints an opaque frame, so the rain canvas fully covers the
  *   three canvas; nothing of the sharp graph leaks through around the drops.
  */
 import RaindropFX from 'raindrop-fx';
 
 type FxOptions = RaindropFX['options'];
-type FxInternals = { update(t: { dt: number; total: number }): void };
 
 /** Extra knobs of this wrapper (not raindrop-fx options); all can be set with `?rainopt=key:value`. */
 export const RAIN = {
@@ -168,7 +168,6 @@ export async function createRain(o: {
   copy();
 
   const fx = new RaindropFX({ canvas, background: back as never, ...(o.options as Partial<FxOptions>) });
-  await fx.renderer.loadAssets();
   const gl = (fx.renderer as unknown as { renderer: { gl: WebGL2RenderingContext } }).renderer.gl;
 
   let on = false;
@@ -197,8 +196,6 @@ export async function createRain(o: {
       lastRefresh = t;
       refresh();
     }
-    // Same step as RaindropFX.start(): fixed dt 0.03 per frame.
-    (fx as unknown as FxInternals).update({ dt: 0.03, total: t / 1000 });
     frames++;
   };
 
@@ -213,9 +210,17 @@ export async function createRain(o: {
       on = v;
       canvas.hidden = !on;
       if (on) {
-        refresh();
+        copy();
+        // The library's own loop (loads its assets + this background, then rAF forever). If it was switched off
+        // while the assets were loading, stop the loop it has just started.
+        void fx.start().then(() => {
+          if (!on) fx.stop();
+        });
         raf = requestAnimationFrame(frame);
-      } else cancelAnimationFrame(raf);
+      } else {
+        fx.stop();
+        cancelAnimationFrame(raf);
+      }
     },
     dirty() {
       isDirty = true;
