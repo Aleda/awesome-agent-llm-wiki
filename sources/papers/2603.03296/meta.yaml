@@ -1,0 +1,18 @@
+id: '2603.03296'
+title: 'PlugMem: A Task-Agnostic Plugin Memory Module for LLM Agents'
+authors:
+- Ke Yang
+- Zixi Chen
+- Xuan He
+- Jize Jiang
+- Michel Galley
+- Chenglong Wang
+- Jianfeng Gao
+- Jiawei Han
+- ChengXiang Zhai
+published: '2026-02-06T18:55:38Z'
+updated: '2026-02-06T18:55:38Z'
+abs_url: https://arxiv.org/abs/2603.03296v1
+pdf_url: https://arxiv.org/pdf/2603.03296v1
+primary_category: cs.CL
+comment: ''
