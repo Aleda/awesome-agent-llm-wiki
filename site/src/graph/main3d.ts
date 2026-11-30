@@ -71,6 +71,8 @@ import { REL_LABEL } from '../lib/labels';
 import type { Rel } from '../lib/schema';
 import { CHARGE_DISTANCE_MAX, CHARGE_THETA, chargeStrength, linkDistance, makeLinkStrength } from './forces3d';
 import { applyRippleOverrides, patchRippleMaterial, RIPPLE, RippleTier, RippleWaves, rippleUniforms, syncRippleUniforms } from './ripple3d';
+import { L1_AT, L2_AT, levelOf } from './lod';
+import { type GraphView, decodeView, encodeView } from './hash';
 
 type ScreenRect = { x0: number; y0: number; x1: number; y1: number };
 type Level = 0 | 1 | 2;
@@ -99,6 +101,42 @@ const ANCHOR = 0.06;
 /** Drag simulates the dragged node's neighbourhood only: this many link hops, at most this many nodes. */
 const ACTIVE_HOPS = 3;
 const ACTIVE_MAX = 400;
+
+/** Keyboard zoom (`+`/`-`): one step and the short flight that shows it. */
+const KEY_ZOOM = 1.25;
+const KEY_FLY_MS = 160;
+/** The settled view is written to the hash this long after the last camera change, and at the latest this long after the first. */
+const HASH_DELAY_MS = 300;
+const HASH_MAX_WAIT_MS = 900;
+/**
+ * v6 level↔distance mapping. The 2D graph picks its level from the camera
+ * zoom `k` (`lod.ts`); a 3D camera has no `k`, so we read one off the
+ * distance to the view target: the home view counts as `K_HOME` (the 2D
+ * overview zoom at a desktop viewport) and halving the distance doubles it.
+ * `levelOf3d` then reuses the 2D thresholds, so `data-level` means the same
+ * thing in both versions and three `+` steps (1.25³ ≈ 1.95) cross into L1
+ * exactly as they do in 2D.
+ */
+const K_HOME = 0.33;
+/** Fraction of a level's distance band kept clear of its edges when a flight claims that level. */
+const BAND_MARGIN = 0.05;
+
+const BAR_PIECES = '.graph-brand, .graph-search, .graph-bar__actions';
+
+/** Screen rects of the top bar's visible pieces, in `root`'s CSS px (copied from main.ts, final fix F5). */
+function barRects(bar: HTMLElement, root: HTMLElement): ScreenRect[] {
+  const o = root.getBoundingClientRect();
+  const out: ScreenRect[] = [];
+  const pieces = bar.querySelectorAll<HTMLElement>(BAR_PIECES);
+  for (const el of pieces.length > 0 ? Array.from(pieces) : [bar]) {
+    const b = el.getBoundingClientRect();
+    if (b.width <= 0 || b.height <= 0) continue;
+    out.push({ x0: b.left - o.left, y0: b.top - o.top, x1: b.right - o.left, y1: b.bottom - o.top });
+  }
+  return out;
+}
+
+const overlaps = (a: ScreenRect, b: ScreenRect): boolean => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
 /** Sphere radius in world units, from importance `w` (concepts, topics) or degree (sources, entities). */
 function radius3(n: GNode, deg: number): number {
@@ -374,12 +412,39 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   const reducedMq = media('(prefers-reduced-motion: reduce)');
   const reduced = (): boolean => reducedMq?.matches === true;
   let filters: Filters = { types: new Set(DEFAULT_FILTERS.types), rels: new Set(DEFAULT_FILTERS.rels), entities: DEFAULT_FILTERS.entities };
+  const ids = new Set<PageId>(byId.keys());
+  const bar = root.querySelector<HTMLElement>('.graph-bar');
+  /**
+   * Layout measurements the camera and the label placer need every frame
+   * (top-bar height, the rects labels must keep clear of). Reading them from
+   * the DOM per frame would thrash layout, so they are cached and dropped
+   * whenever the bar, the panel or the window changes size.
+   */
+  let barHv = -1;
+  let resCache: ScreenRect[] | null = null;
+  let homeD = 0;
+  const barH = (): number => (barHv >= 0 ? barHv : (barHv = bar ? bar.offsetTop + bar.offsetHeight : 0));
   const panel = createPanel(
     root,
     data,
     () => clearFocus(),
-    () => {},
+    () => {
+      resCache = null;
+    },
   );
+  /** Screen areas no node label may cover: the top bar's visible pieces and the open preview panel. */
+  const reserved = (): ScreenRect[] => {
+    if (resCache) return resCache;
+    const res = bar ? barRects(bar, root) : [];
+    const p = panel.rect();
+    if (p) res.push(p);
+    return (resCache = res);
+  };
+  const invalidateLayout = (): void => {
+    barHv = -1;
+    resCache = null;
+    homeD = 0;
+  };
 
   // ------------------------------------------------------------ 3D data
 
@@ -482,6 +547,8 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   const q0 = new Quaternion();
   const sv = new Vector3();
   const pv = new Vector3();
+  /** Second scratch vector: `project()` runs inside loops that already hold `pv`. */
+  const pv2 = new Vector3();
   const tmpC = new Color();
   const syncNodes = (list: N3[] = nodes3): void => {
     for (const n of list) {
@@ -845,6 +912,8 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   rim.position.set(-1, -0.6, -0.8);
   fg.lights([new AmbientLight(0xffffff, 0.7), key, rim]);
   const renderer = fg.renderer() as WebGLRenderer;
+  // The WebGL canvas carries the host's class too: `canvas.graph-canvas` is the 2D graph's element and what e2e looks for.
+  renderer.domElement.classList.add('graph-canvas');
   let rain: import('./rain3d').Rain | null = null;
   let rainKnobs: Record<string, number> | null = null;
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -882,11 +951,16 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   };
   /**
    * Camera distance along HOME_DIR that fits every node's projection inside the viewport (with a margin, and below the
-   * top bar): for a node at camera-space (x, y, z), it fits when d ≥ z + |x| / tan(hFov/2) (same for y).
+   * top bar): for a node at camera-space (x, y, z), it fits when d ≥ z + |x| / tan(hFov/2) (same for y). The vertical
+   * share shrinks by the top bar's height, and `homeView` shifts the whole view down by half of it, so the cloud and
+   * its topic labels sit in the strip the bar leaves free (e2e: every topic label below `barBottom()`).
    */
   const homeDistance = (): number => {
+    if (homeD) return homeD;
     const tv = Math.tan((camera.fov * Math.PI) / 360);
-    const th = tv * (window.innerWidth / Math.max(1, window.innerHeight));
+    const vh = Math.max(1, window.innerHeight);
+    const th = tv * (window.innerWidth / vh);
+    const vfit = 0.8 * Math.max(0.5, 1 - barH() / vh);
     const fwd = HOME_DIR.clone();
     const up = homeUp();
     const right = up.clone().cross(fwd).normalize();
@@ -897,16 +971,23 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
       const pad = n.rad + 10;
       // Root/topic labels stick out sideways past their spheres; portrait screens have the least room for them.
       const sideFit = n.root || n.t === 'topic' ? (landscape() ? 0.82 : 0.6) : 0.9;
-      d = Math.max(d, z + (Math.abs(pv.dot(right)) + pad) / (th * sideFit), z + (Math.abs(pv.dot(up)) + pad) / (tv * 0.8));
+      d = Math.max(d, z + (Math.abs(pv.dot(right)) + pad) / (th * sideFit), z + (Math.abs(pv.dot(up)) + pad) / (tv * vfit));
     }
-    return Math.max(d, 200);
+    return (homeD = Math.max(d, 200));
   };
-  const homeView = (): { x: number; y: number; z: number } => {
+  /** World units per CSS px at distance `d` from the camera. */
+  const perPx = (d: number): number => (2 * d * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, window.innerHeight);
+  const homeView = (): { pos: Vector3; look: Vector3 } => {
     const d = homeDistance();
-    return { x: HOME_DIR.x * d, y: HOME_DIR.y * d, z: HOME_DIR.z * d };
+    // Shift camera and target along `up` by half the bar: the scene slides down into the free strip.
+    const look = homeUp().multiplyScalar((barH() / 2) * perPx(d));
+    return { pos: look.clone().addScaledVector(HOME_DIR, d), look };
   };
   camera.up.copy(homeUp());
-  fg.cameraPosition(homeView(), { x: 0, y: 0, z: 0 }, 0);
+  {
+    const hv = homeView();
+    fg.cameraPosition(hv.pos, hv.look, 0);
+  }
   // Depth cue: fog toward the background colour, from the near side of the cloud to well past its far side.
   const fog = new Fog(bg.getHex(), 1, 2);
   scene.fog = fog;
@@ -915,6 +996,12 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     fog.color.copy(bg);
     fog.near = Math.max(1, dc - graphR * 0.4);
     fog.far = dc + graphR * (sceneDark() ? 2.2 : 2.6);
+  };
+
+  /** Screen position of a node in canvas CSS px, plus its NDC depth (`z > 1`: behind the camera). */
+  const project = (n: { x: number; y: number; z: number }): [number, number, number] => {
+    const v = pv2.set(n.x, n.y, n.z).project(camera);
+    return [((v.x + 1) / 2) * window.innerWidth, ((1 - v.y) / 2) * window.innerHeight, v.z];
   };
 
   // ------------------------------------------------------------ tooltip
@@ -991,30 +1078,174 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     wake();
   };
 
-  /** Root and topic labels: full in front of the graph centre, fading out over one graph radius behind it. */
+  /**
+   * Root and topic labels: full in front of the graph centre, fading out over one graph radius behind it. A label that
+   * would land on the top bar or the open panel is dropped instead of drawn (polish G5, same rule as the 2D renderer),
+   * and `boxes` keeps what is actually on screen for `graphDebug.labelBoxes()`.
+   */
+  const labelBox = new Map<N3, ScreenRect>();
   const fadeLabels = (): void => {
     const dc = camera.position.distanceTo(ctrl.target);
+    const res = reserved();
+    const o0 = root.getBoundingClientRect();
+    labelBox.clear();
     for (const [n, lab] of labelOf) {
       const d = camera.position.distanceTo(pv.set(n.x, n.y, n.z));
-      const o = introK < 1 ? 0 : clamp01(1 - (d - dc) / (graphR * 0.85));
+      let o = introK < 1 || !nodeVisible(n) ? 0 : clamp01(1 - (d - dc) / (graphR * 0.85));
+      if (o > 0) {
+        const b = lab.element.getBoundingClientRect();
+        if (b.width > 0 && b.height > 0) {
+          const r: ScreenRect = { x0: b.left - o0.left, y0: b.top - o0.top, x1: b.right - o0.left, y1: b.bottom - o0.top };
+          if (res.some((q) => overlaps(r, q))) o = 0;
+          else if (overlaps(r, { x0: 0, y0: 0, x1: o0.width, y1: o0.height })) labelBox.set(n, r);
+        }
+      }
       const s = (Math.round(o * 20) / 20).toString();
       if (lab.element.style.opacity !== s) lab.element.style.opacity = s;
     }
   };
 
+  // --------------------------------- v6: level, focus, keyboard and the hash
+
   const levelFor = (n: GNode): Level => (n.root ? 0 : n.t === 'topic' ? 1 : 2);
 
-  /** Fly the camera to `n` from the current side (so it feels like moving through the cloud), focus it and open the panel. */
-  const flyToNode = (g: GNode, _level?: Level): void => {
+  const camDist = (): number => camera.position.distanceTo(ctrl.target);
+  /** Virtual 2D zoom of a camera distance, and its inverse (see K_HOME). */
+  const kOf = (d: number): number => (K_HOME * homeDistance()) / Math.max(1, d);
+  const distOf = (k: number): number => (K_HOME * homeDistance()) / k;
+  const levelOf3d = (d: number): Level => levelOf(kOf(d));
+  /** Pull a flight's distance inside the band that reads as level `z`, so the view and `data-level` always agree. */
+  const bandClamp = (d: number, z: Level): number => {
+    const lo = z === 2 ? ctrl.minDistance : distOf(z === 1 ? L2_AT : L1_AT) * (1 + BAND_MARGIN);
+    const hi = z === 0 ? ctrl.maxDistance : distOf(z === 1 ? L1_AT : L2_AT) * (1 - BAND_MARGIN);
+    return Math.min(Math.max(d, lo), Math.max(lo, hi));
+  };
+
+  /** Node the view was last centred on; names the hash while it stays on screen after the panel closes. */
+  let anchor: PageId | undefined;
+  let hashTimer: ReturnType<typeof setTimeout> | undefined;
+  let navHash = location.hash;
+  /** Distance a flight in progress is heading for: `data-level` reports the destination, not the tween. */
+  let flyDist = 0;
+  let flyUntil = 0;
+  let hashBurst = 0;
+  const targetDist = (): number => (flyDist > 0 && performance.now() < flyUntil ? flyDist : camDist());
+
+  const setFocus = (id: PageId | undefined): void => {
+    focus = id;
+    if (id !== undefined) anchor = id;
+    if (root.dataset.focus !== (id ?? '')) root.dataset.focus = id ?? '';
+  };
+  const setLevel = (): void => {
+    const lv = String(levelOf3d(targetDist()));
+    if (root.dataset.level === lv) return;
+    root.dataset.level = lv;
+    scheduleHash();
+  };
+
+  const base = (): string => location.pathname + location.search;
+  const isInitial = (): boolean => {
+    const hv = homeView();
+    return camera.position.distanceTo(hv.pos) < graphR * 0.01 && ctrl.target.distanceTo(hv.look) < graphR * 0.01;
+  };
+  const onScreen3 = (n: N3): boolean => {
+    const [x, y, z] = project(n);
+    return z < 1 && x >= 0 && x <= window.innerWidth && y >= barH() && y <= window.innerHeight;
+  };
+  /** The node a settled view is "about": the focus/anchor while on screen, else the node of this level nearest the free area's middle. */
+  const viewNode = (z: Level): N3 | undefined => {
+    for (const id of [focus, anchor]) {
+      const n = id !== undefined ? n3ById.get(id) : undefined;
+      if (n && nodeVisible(n) && onScreen3(n)) return n;
+    }
+    const top = barH();
+    const free = panel.freeArea(window.innerWidth, window.innerHeight - top);
+    const cx = free.w / 2;
+    const cy = top + free.h / 2;
+    let best: N3 | undefined;
+    let bestD = Infinity;
+    let near: N3 | undefined;
+    let nearD = Infinity;
+    for (const n of nodes3) {
+      if (!nodeVisible(n) || n.t === 'entity') continue;
+      if (z === 0 && n.t !== 'topic') continue;
+      if (z === 1 && n.t !== 'topic' && n.t !== 'concept') continue;
+      const d3 = (n.x - ctrl.target.x) ** 2 + (n.y - ctrl.target.y) ** 2 + (n.z - ctrl.target.z) ** 2;
+      if (d3 < nearD) {
+        nearD = d3;
+        near = n;
+      }
+      const [x, y, pz] = project(n);
+      if (pz > 1) continue;
+      const d = (x - cx) ** 2 + (y - cy) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = n;
+      }
+    }
+    return best ?? near;
+  };
+  /** `&f=0` (Ruling R17) whenever the hash node is not an open focus, so reload/share/Back never opens a panel the user did not have. */
+  const currentHash = (): string => {
+    if (focus === undefined && isInitial()) return '';
+    const z = levelOf3d(camDist());
+    const n = viewNode(z);
+    if (!n) return '';
+    return encodeView(n.id === focus && panel.isOpen ? { node: n.id, z } : { node: n.id, z, f: 0 });
+  };
+  const writeHash = (): void => {
+    clearTimeout(hashTimer);
+    hashTimer = undefined;
+    const h = currentHash();
+    if (h === location.hash || (h === '' && location.hash === '')) return;
+    history.replaceState(history.state, '', base() + h);
+    navHash = location.hash;
+  };
+  function scheduleHash(): void {
+    const now = performance.now();
+    if (hashTimer === undefined) hashBurst = now;
+    // Trailing debounce with a ceiling: trackball damping keeps nudging the camera for seconds after a throw, and a
+    // plain debounce would never fire. By HASH_MAX_WAIT_MS the view is settled enough to name, so write it then.
+    const wait = Math.max(0, Math.min(HASH_DELAY_MS, hashBurst + HASH_MAX_WAIT_MS - now));
+    clearTimeout(hashTimer);
+    hashTimer = setTimeout(writeHash, wait);
+  }
+
+  /** Start a camera tween and make `data-level` report where it lands. */
+  const flyCam = (pos: Vector3 | { x: number; y: number; z: number }, look: Vector3 | { x: number; y: number; z: number }, dist: number, ms: number): void => {
+    flyDist = dist;
+    flyUntil = performance.now() + ms + 120;
+    stopDrift();
+    fg.cameraPosition(pos, look, ms);
+    setLevel();
+    busy(ms + 400);
+  };
+  const flyHome = (ms: number): void => {
+    const hv = homeView();
+    camera.up.copy(homeUp());
+    flyCam(hv.pos, hv.look, homeDistance(), ms);
+  };
+  /**
+   * Fly to `g` at level `z` from the current side (so it feels like moving through the cloud). `open` focuses it and
+   * opens the panel; otherwise the view is centred on it unfocused (`&f=0`).
+   */
+  const flyTo = (g: GNode, z: Level, open: boolean, ms: number): void => {
     const n = n3ById.get(g.id);
     if (!n) return;
-    focus = n.id;
     hover = null;
     hideTip();
-    panel.show(g);
+    if (open) {
+      setFocus(n.id);
+      panel.show(g);
+    } else {
+      setFocus(undefined);
+      anchor = n.id;
+      panel.hide();
+    }
     refreshHighlight();
     const home = homeDistance();
-    const dist = n.root ? home * 0.8 : n.t === 'topic' ? Math.max(n.rad * 18, home * 0.55) : n.t === 'concept' ? Math.max(300, n.rad * 26) : 220;
+    const want = n.root ? home * 0.8 : n.t === 'topic' ? Math.max(n.rad * 18, home * 0.55) : n.t === 'concept' ? Math.max(300, n.rad * 26) : 220;
+    const dist = bandClamp(want, z);
     const cp = camera.position;
     let dx = cp.x - n.x;
     let dy = cp.y - n.y;
@@ -1026,29 +1257,87 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     // Keep the node clear of the open panel: shift the view centre by half the panel, in world units at `dist`.
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const perPx = (2 * dist * Math.tan((camera.fov * Math.PI) / 360)) / h;
+    const px = perPx(dist);
     const pe = panel.element;
     camera.updateMatrixWorld();
     const e = camera.matrixWorld.elements;
-    const sx = w >= NARROW ? ((pe.offsetWidth || 360) / 2 + 8) * perPx : 0;
-    // Narrow: centre the node in the strip between the top bar (~64px) and the bottom sheet.
-    const sheet = pe.offsetHeight || h * 0.45;
-    const sy = w >= NARROW ? 0 : -(h / 2 - (64 + Math.max(0, h - sheet - 64) / 2)) * perPx;
+    const sx = open && w >= NARROW ? ((pe.offsetWidth || 360) / 2 + 8) * px : 0;
+    // Narrow: centre the node in the strip between the top bar and the bottom sheet.
+    const sheet = open ? pe.offsetHeight || h * 0.45 : 0;
+    const top = barH();
+    const sy = w >= NARROW ? -(top / 2) * px : -(h / 2 - (top + Math.max(0, h - sheet - top) / 2)) * px;
     const off = { x: e[0] * sx + e[4] * sy, y: e[1] * sx + e[5] * sy, z: e[2] * sx + e[6] * sy };
     const look = { x: n.x + off.x, y: n.y + off.y, z: n.z + off.z };
-    const pos = { x: n.x + dx * dist + off.x, y: n.y + dy * dist + off.y, z: n.z + dz * dist + off.z };
-    const ms = reduced() ? 0 : FLY_MS;
-    stopDrift();
-    fg.cameraPosition(pos, look, ms);
-    busy(ms + 300);
+    flyCam({ x: n.x + dx * dist + off.x, y: n.y + dy * dist + off.y, z: n.z + dz * dist + off.z }, look, dist, ms);
   };
-
-  const clearFocus = (): void => {
-    if (focus === undefined && !panel.isOpen) return;
-    focus = undefined;
-    if (panel.isOpen) panel.hide();
+  /** Fly to `g`, focus it and open the panel, pushing history so Back returns to the previous view (click and search-select). */
+  const flyToNode = (g: GNode, z: Level = levelFor(g)): void => {
+    writeHash(); // settle the current view first so Back lands on it
+    flyTo(g, z, true, reduced() ? 0 : FLY_MS);
+    const h = encodeView({ node: g.id, z });
+    if (h !== location.hash) history.pushState(null, '', base() + h);
+    navHash = location.hash;
+    clearTimeout(hashTimer);
+    hashTimer = undefined;
+  };
+  /** Apply a decoded view: focus + panel + camera (no history entry). */
+  const goTo = (v: GraphView, ms: number): void => {
+    const n = v.node !== undefined ? byId.get(v.node) : undefined;
+    if (n) {
+      flyTo(n, v.z, v.f !== 0, ms);
+      return;
+    }
+    setFocus(undefined);
+    anchor = undefined;
+    panel.hide();
     refreshHighlight();
+    flyHome(ms);
   };
+  function clearFocus(): void {
+    if (focus === undefined && !panel.isOpen) return;
+    setFocus(undefined);
+    panel.hide();
+    refreshHighlight();
+    scheduleHash();
+  }
+  const resetView = (): void => {
+    setFocus(undefined);
+    anchor = undefined;
+    panel.hide();
+    refreshHighlight();
+    flyHome(reduced() ? 0 : FLY_MS);
+    scheduleHash();
+  };
+  /** `+` / `-`: one zoom step about the view centre, as a short flight. */
+  const keyZoom = (f: number): void => {
+    const t = ctrl.target;
+    const dir = pv2.copy(camera.position).sub(t);
+    if (dir.lengthSq() === 0) return;
+    dir.normalize();
+    const d = Math.min(ctrl.maxDistance, Math.max(ctrl.minDistance, targetDist() * f));
+    flyCam({ x: t.x + dir.x * d, y: t.y + dir.y * d, z: t.z + dir.z * d }, { x: t.x, y: t.y, z: t.z }, d, reduced() ? 0 : KEY_FLY_MS);
+  };
+  window.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (e.key === '+' || e.key === '=') keyZoom(1 / KEY_ZOOM);
+    else if (e.key === '-' || e.key === '_') keyZoom(KEY_ZOOM);
+    else if (e.key === '0') resetView();
+    else if (e.key === 'Escape') {
+      if (filterPanel?.hidden === false) closeFilterPanel();
+      else clearFocus();
+    } else return;
+    e.preventDefault();
+  });
+  // Back/forward and hand-edited fragments. Chrome fires both popstate and hashchange for one traversal; `navHash` makes the second a no-op.
+  const onNav = (): void => {
+    if (location.hash === navHash) return;
+    navHash = location.hash;
+    goTo(decodeView(location.hash, ids), reduced() ? 0 : FLY_MS);
+  };
+  window.addEventListener('popstate', onNav);
+  window.addEventListener('hashchange', onNav);
 
   const applyFiltersNow = (): void => {
     const next = applyFilters(data, filters);
@@ -1450,6 +1739,8 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   let firstFrameAt = 0;
   let introStart = 0;
   let drifting = false;
+  /** Set by the first input of any kind: the intro drift never starts (or restarts) after it. */
+  let touched = false;
   let driftUntil = 0;
   let lastT = 0;
   /** Ripples or pulses still on screen (they end exactly: a slot contributes 0 after RIPPLE.life). */
@@ -1500,6 +1791,7 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     if (waves.pulses.length || waves.glows.length || pulseLines.visible || heads.visible) syncPulses(ts);
     fadeLabels();
     updateFog();
+    setLevel();
   };
   const rr = renderer.render.bind(renderer);
   renderer.render = (s, c) => {
@@ -1538,11 +1830,13 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     scheduleIdle();
   }
   function startDrift(): void {
-    if (reduced() || document.hidden || focus !== undefined || hover) return;
+    // Only the pristine, untouched overview drifts: a hash view, a focus, a hover or any input is a framing the user chose.
+    if (reduced() || document.hidden || touched || focus !== undefined || anchor !== undefined || hover) return;
     drifting = true;
     driftUntil = performance.now() + DRIFT_MS;
   }
   function stopDrift(): void {
+    if (drifting) scheduleHash(); // the drifted view is a view like any other; write it once it holds still
     drifting = false;
   }
   /** Any input: stop the drift for good, run the loop, and re-arm the idle pause. */
@@ -1551,32 +1845,54 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     scheduleIdle();
   }
   const onInput = (): void => {
+    touched = true;
     stopDrift();
     wake();
   };
+  /** Pointer/wheel on the canvas: a hand on the controls also overrides any flight still in the air. */
+  const onCtrlInput = (): void => {
+    flyDist = 0;
+    onInput();
+  };
 
   for (const type of ['pointerdown', 'wheel', 'touchstart'] as const) {
-    host.addEventListener(type, onInput, { passive: true, capture: true });
+    host.addEventListener(type, onCtrlInput, { passive: true, capture: true });
   }
   host.addEventListener('pointermove', wake, { passive: true, capture: true });
   // Trackball damping decays geometrically and keeps firing 'change' for a long time with sub-pixel motion; only a
   // visible camera move (≥ ~0.03°, or a zoom step) counts as activity for the idle pause.
   const lastCam = { p: camera.position.clone(), q: camera.quaternion.clone() };
   ctrl.addEventListener('change', () => {
-    if (!running) return;
     const moved = camera.position.distanceTo(lastCam.p) > graphR * 2e-4 || camera.quaternion.angleTo(lastCam.q) > 5e-4;
     lastCam.p.copy(camera.position);
     lastCam.q.copy(camera.quaternion);
-    if (moved) scheduleIdle();
+    if (!moved) return;
+    setLevel();
+    // A drifting camera reschedules every frame and would never settle; `stopDrift` writes that view instead.
+    if (!drifting) scheduleHash(); // the settled view goes into the URL (R17: unfocused views get `&f=0`)
+    if (running) scheduleIdle();
   });
   window.addEventListener('keydown', onInput);
   window.addEventListener('resize', () => {
+    invalidateLayout();
     fg.width(window.innerWidth).height(window.innerHeight);
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     ctrl.handleResize();
     rain?.resize();
     wake();
   });
+  // The panel grows as its related list loads and the bar can wrap: keep the cached bar height and label-free rects current.
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => {
+      invalidateLayout();
+      wake();
+    });
+    ro.observe(panel.element);
+    if (bar) {
+      ro.observe(bar);
+      for (const piece of bar.querySelectorAll<HTMLElement>(BAR_PIECES)) ro.observe(piece);
+    }
+  }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       clearTimeout(idleTimer);
@@ -1715,10 +2031,6 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   });
 
   // Debug hook for the spike's measurements (Playwright reads it).
-  const project = (n: N3): [number, number, number] => {
-    const v = new Vector3(n.x, n.y, n.z).project(camera);
-    return [((v.x + 1) / 2) * window.innerWidth, ((1 - v.y) / 2) * window.innerHeight, v.z];
-  };
   (root as HTMLElement & { graphDebug?: unknown }).graphDebug = {
     frames: () => frames,
     firstFrameAt: () => firstFrameAt,
@@ -1763,7 +2075,19 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
       const n = n3ById.get(id);
       return n ? project(n).slice(0, 2) : null;
     },
+    /** e2e (Task 12): the boxes of the labels drawn on screen last frame, in canvas CSS px. */
+    labelBoxes: () => [...labelBox].map(([n, b]) => ({ id: n.id, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 })),
+    /** e2e: the bottom edge of the top bar, in CSS px (the 2D `barH`). */
+    barBottom: () => barH(),
+    /** Navigation state behind `data-level` / `data-focus` and the hash. */
+    nav: () => ({ dist: camDist(), home: homeDistance(), k: kOf(camDist()), level: levelOf3d(camDist()), initial: isInitial(), focus, anchor, drift: drifting, hash: currentHash() }),
   };
+  // The shared view in the URL fragment: open it, and keep the hash in step from here on.
+  const firstView = decodeView(location.hash, ids);
+  goTo(firstView, 0);
+  if (firstView.node === undefined && location.hash !== '') history.replaceState(history.state, '', base());
+  navHash = location.hash;
+  setLevel();
   root.dataset.ready = '';
 }
 

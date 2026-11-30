@@ -829,6 +829,13 @@ const photoSrc = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/bg/pale-blue-do
     display: block;
     outline: none;
   }
+  /* The WebGL canvas also carries `.graph-canvas` (e2e looks for `canvas.graph-canvas`); undo the host-only bits. */
+  .graph-canvas canvas.graph-canvas {
+    position: static;
+    cursor: inherit;
+    z-index: auto;
+    isolation: auto;
+  }
   /* ---- SPIKE v4: rain pane (raindrop-fx). Above the three canvas, below the CSS2D labels (next sibling) and all UI. */
   .g3-rain {
     position: absolute;
