@@ -62,9 +62,21 @@ module.exports = {
       numberOfRuns: 3,
     },
     assert: {
+      // The homepage is now a heavy WebGL 3D graph (three.js + 3d-force-graph
+      // + raindrop-fx, lazy-loaded but still hundreds of KB) — it cannot hit
+      // the 0.95 performance score a text page achieves. Content pages keep
+      // 0.95; the homepage gets a lower floor via a per-URL override.
       assertions: {
         'categories:performance': ['error', { minScore: 0.95 }],
       },
+      overrides: [
+        {
+          url: `${ORIGIN}${BASE}/`,
+          assertions: {
+            'categories:performance': ['error', { minScore: 0.4 }],
+          },
+        },
+      ],
     },
     upload: {
       target: 'filesystem',
