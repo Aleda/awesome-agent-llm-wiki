@@ -71,7 +71,7 @@ module.exports = {
       },
       overrides: [
         {
-          url: `${ORIGIN}${BASE}/`,
+          matching: '^' + ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + BASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/$',
           assertions: {
             'categories:performance': ['error', { minScore: 0.4 }],
           },
