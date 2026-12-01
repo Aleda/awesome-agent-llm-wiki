@@ -1925,20 +1925,12 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
   if (reduced()) scheduleIdle();
   else introStart = performance.now();
 
-  // ------------------------------------------- rain pane (v4) + layer mode, photo, tuning panel (v5)
+  // ------------------------------------------- rain pane (v4) + layer mode, photo (v5)
   // Continuous by the user's choice: no idle stop. Default on, off under prefers-reduced-motion; `?rain=0|1` overrides.
   // `data-layer` (front|back) and `data-photo` are set before first paint by the inline script in GraphApp.astro.
-  const rainBtn = root.querySelector<HTMLButtonElement>('#graph-rain-btn');
-  const tuneBtn = root.querySelector<HTMLButtonElement>('#graph-tune-btn');
   const qs = new URLSearchParams(location.search);
   const rainQ = qs.get('rain');
   const rainWanted = rainQ === '0' ? false : rainQ === '1' ? true : !reduced();
-  const syncRainBtn = (on: boolean): void => {
-    if (!rainBtn) return;
-    rainBtn.hidden = false;
-    rainBtn.textContent = on ? '雨：开' : '雨：关';
-    rainBtn.setAttribute('aria-pressed', String(on));
-  };
   type RainMod = typeof import('./rain3d');
   type Layer = import('./rain3d').Layer;
   let mod: RainMod | null = null;
@@ -1974,20 +1966,11 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
         rain = r;
         if (r.layer !== layerOf()) r.setLayer(layerOf()); // switched while loading
         if ((photo !== null) !== photoOn()) r.setPhoto(photoOn() ? await loadPhoto() : null);
-        syncRainBtn(r.on);
       })
       .catch((e: unknown) => {
         console.warn('rain pane unavailable', e);
-        if (rainBtn) rainBtn.hidden = true;
       }));
-  rainBtn?.addEventListener('click', () => {
-    const next = !(rain?.on ?? false);
-    syncRainBtn(next);
-    if (rain) rain.setOn(next);
-    else void loadRain(next);
-  });
   if (rainWanted) void loadRain(true);
-  else syncRainBtn(false);
 
   /** 层次: `front` = graph in front of the rain (default), `back` = rain in front (v4). Saved in the URL and localStorage. */
   const setLayer = (l: Layer): void => {
@@ -2008,27 +1991,6 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     const img = on ? await loadPhoto() : null;
     if (photoOn() === on) rain?.setPhoto(img);
   };
-  let tuner: import('./tune3d').Tuner | null = null;
-  tuneBtn?.addEventListener('click', () => {
-    void Promise.all([loadMod(), import('./tune3d')]).then(([m, t]) => {
-      tuner ??= t.createTuner({
-        root,
-        button: tuneBtn,
-        mod: m,
-        rain: () => rain,
-        layer: layerOf,
-        setLayer,
-        photo: photoOn,
-        setPhoto: (on) => void setPhoto(on),
-        sceneDark,
-        knobsChanged: () => {
-          syncPhotoB();
-          rain?.knobsChanged();
-        },
-      });
-      tuner.toggle();
-    });
-  });
 
   // Debug hook for the spike's measurements (Playwright reads it).
   (root as HTMLElement & { graphDebug?: unknown }).graphDebug = {
@@ -2043,7 +2005,6 @@ export async function initGraph3d(root: HTMLElement): Promise<void> {
     rain: () => rain,
     rainKnobs: () => rainKnobs,
     layer: () => layerOf(),
-    tuner: () => tuner,
     rippling: () => rippling(),
     waves: () => ({ pulses: waves.pulses.length, glows: waves.glows.length, until: waves.until, now: nowSec(), ripples: rippleCount }),
     /** Node ids by degree, highest first (perf scripts ripple the hubs). */
