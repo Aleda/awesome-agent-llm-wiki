@@ -1,7 +1,7 @@
 {
   "wiki/blogs/20260604-openai-dreaming": [-206,250,71],
   "wiki/blogs/20260918-anthropic-when-ai-builds-itself": [-44,-152,-261],
-  "wiki/blogs/20261106-anthropic-components-of-agent-memory": [-97,9,22],
+  "wiki/blogs/20261106-anthropic-components-of-agent-memory": [-101,23,24],
   "wiki/concepts/agent-computer-interface": [291,-38,104],
   "wiki/concepts/agent-maintained-wiki": [-199,-20,62],
   "wiki/concepts/ai-rd-uplift-measurement": [-40,-110,-327],
@@ -46,7 +46,7 @@
   "wiki/concepts/verbal-reinforcement": [211,11,187],
   "wiki/concepts/verifiable-coordinated-slowdown": [-58,-87,-297],
   "wiki/entities/alibaba": [64,356,122],
-  "wiki/entities/anthropic": [-58,-89,-99],
+  "wiki/entities/anthropic": [-61,-72,-95],
   "wiki/entities/caltech": [236,53,291],
   "wiki/entities/google": [134,118,86],
   "wiki/entities/huawei": [-152,-26,210],
@@ -132,5 +132,6 @@
   "wiki/videos/20261111-agent-deep-research-claude-memory": [-155,-16,-37],
   "wiki/videos/20261116-agent-deep-research-you-dont-need-long-context": [238,186,260],
   "wiki/videos/20261118-agent-deep-research-memory-trap": [23,-118,-2],
-  "wiki/videos/20261125-agent-deep-research-clm": [-9,280,-80]
+  "wiki/videos/20261125-agent-deep-research-clm": [-9,280,-80],
+  "wiki/videos/20261127-ai-bianju-claude-memory-and-multi-agent": [-104,-29,-63]
 }

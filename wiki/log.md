@@ -71,3 +71,4 @@ type: raw
 2026-11-28 录入素材 · papers/202602-ma-rag.md、papers/202503-exprag.md、videos/20260730-agent-deep-research-ma-rag.md、videos/20260911-agent-deep-research-exprag.md
 2026-11-28 新建 · concepts/conflict-guided-retrieval.md、concepts/case-based-experience-retrieval.md
 2026-11-28 更新 · concepts/iterative-retrieval.md、concepts/confidence-adaptive-retrieval.md、concepts/retrieval-generation-augmentation.md、concepts/retrieval-reranking.md、concepts/long-context-position-bias.md、topics/rag.md、glossary.md、index.md
+2026-12-07 录入素材 · videos/20261127-ai-bianju-claude-memory-and-multi-agent.md（B 站转载的 Anthropic 演讲，讲解 blogs/20261106-anthropic-components-of-agent-memory）

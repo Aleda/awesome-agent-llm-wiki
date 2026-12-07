@@ -127,6 +127,7 @@ type: raw
 - [You don't need long context 讲解（Agent智能体深度研究院）](videos/20261116-agent-deep-research-you-dont-need-long-context.md) — B 站对 NVIDIA 短上下文论文的 8 分钟中文讲解，补充了单动作压缩的成本算法和需要综合全文时的边界
 - [Memory Trap 讲解（Agent智能体深度研究院）](videos/20261118-agent-deep-research-memory-trap.md) — B 站对 Memory Trap 的 10 分钟讲解，标题称"Anthropic 论文"，补了同一记忆配两次任务的测法
 - [CLM 讲解（Agent智能体深度研究院）](videos/20261125-agent-deep-research-clm.md) — B 站对 CLM 论文的 13 分钟中文讲解，补充了分层组合与落地风险的看法
+- [Claude 记忆与多 agent 协作演讲（AI变局）](videos/20261127-ai-bianju-claude-memory-and-multi-agent.md) — B 站转载的 18 分钟英文演讲，前半讲千个 agent 只靠 Git 和数据库协作，后半讲 Anthropic 记忆 blog，对应页面已在本库
 
 ## 播客
 
